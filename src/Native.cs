@@ -88,11 +88,11 @@ internal static class Native {
     static readonly int Session=Process.GetCurrentProcess().SessionId;
     internal static bool Tencent=>Running("DesktopMgr64")||Running("DesktopMgr");
     internal static bool Wallpaper=>Running("wallpaper32")||Running("wallpaper64");
-    internal static string Exe=>Environment.ProcessPath!;
+    internal static string Exe=>Forms.Application.ExecutablePath;
     internal static void Launch(string args)=>Process.Start(new ProcessStartInfo(Exe,args){ UseShellExecute=false });
     internal static void Open(string path){
         try {
-            if(path.StartsWith("::{")&&path.EndsWith('}')&&Guid.TryParse(path[2..],out _)){
+            if(path.StartsWith("::{")&&path.EndsWith("}",StringComparison.Ordinal)&&Guid.TryParse(path.Substring(2),out _)){
                 Process.Start(new ProcessStartInfo("explorer.exe","shell:"+path){UseShellExecute=false});return;
             }
             Process.Start(new ProcessStartInfo(path){UseShellExecute=true});

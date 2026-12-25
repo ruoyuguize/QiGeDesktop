@@ -1,3 +1,5 @@
+using System.Windows.Automation;
+
 namespace QiGe;
 // Noninteractive tests, using only demo windows and a scratch folder. No system input.
 internal static class Checks {
@@ -46,6 +48,120 @@ internal static class Checks {
         expect(Manager.Remainder(glyphs,new(StringComparer.OrdinalIgnoreCase){link.ToUpperInvariant()}).Single()==glyphs[0],"仅显示未分组项，保留负屏幕坐标");
         m.Config=Profile.New();
     }
+    static bool CenteredHeader(TileWindow window){
+        var frame=(Grid)((Border)window.Content).Child;
+        var labels=Children<TextBlock>(frame.Children[0]).Where(t=>t.IsVisible).ToArray();
+        var title=labels.FirstOrDefault(t=>t.Text==window.Tile.Title);
+        return title!=null&&!labels.Any(t=>int.TryParse(t.Text,out _))&&
+            Math.Abs(title.TranslatePoint(new(title.ActualWidth/2,0),window).X-window.ActualWidth/2)<1.5;
+    }
+    static void LockChecks(TileWindow window,Manager manager,string work,string output,Action<bool,string> expect){
+        static Button? LockButton(TileWindow w)=>Children<Button>(w).SingleOrDefault(b=>AutomationProperties.GetAutomationId(b)=="TileLock");
+        var frame=(Grid)((Border)window.Content).Child;
+        var header=frame.Children[0];
+        var resize=frame.Children.OfType<Thumb>().Single();
+        var tile=window.Tile;
+        var button=LockButton(window);
+        expect(button is {IsVisible:true,IsEnabled:true}&&AutomationProperties.GetName(button)=="锁定位置和大小"&&
+               button.TranslatePoint(new(button.ActualWidth,0),window).X<window.ActualWidth/2&&!tile.Locked&&resize.IsVisible,
+               "标题栏左侧显示可点击的开锁按钮");
+        if(button==null)return;
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));window.UpdateLayout();
+        expect(tile.Locked&&AutomationProperties.GetName(button)=="解锁位置和大小"&&!resize.IsVisible&&CenteredHeader(window),
+               "点击锁定后隐藏缩放手柄，标题居中且无数字");
+        SavePicture((Border)window.Content,Path.Combine(output,"locked-tile.png"));
+        var bounds=(tile.X,tile.Y,tile.Width,tile.Height,window.Width,window.Height);
+        header.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){
+            RoutedEvent=UIElement.MouseLeftButtonDownEvent});
+        expect(!window.IsBusy&&!header.IsMouseCaptureWithin&&!tile.Folded,"锁定后按下标题栏不会启动拖动");
+        if(header.IsMouseCaptured)header.ReleaseMouseCapture();
+        resize.RaiseEvent(new DragDeltaEventArgs(35,20){RoutedEvent=Thumb.DragDeltaEvent});
+        expect(bounds==(tile.X,tile.Y,tile.Width,tile.Height,window.Width,window.Height),"锁定后忽略缩放事件，位置与尺寸不变");
+        var drop=new DataObject(DataFormats.FileDrop,new[]{tile.Paths[0]});
+        expect(window.AllowDrop&&TileFiles.Effect(drop,DragDropEffects.Link,tile)==DragDropEffects.Link,"锁定格子仍允许拖入文件引用");
+        var file=Path.Combine(work,"锁定布局.json");
+        Store.Save(window.Profile,file);
+        var loaded=Store.Read(file);
+        var restored=new TileWindow(loaded.Tiles.Single(t=>t.Id==tile.Id),loaded,manager);
+        try{
+            restored.Show();restored.Place();restored.UpdateLayout();
+            var control=LockButton(restored);
+            var handle=((Grid)((Border)restored.Content).Child).Children.OfType<Thumb>().Single();
+            expect(restored.Tile.Locked&&!handle.IsVisible&&control is {IsVisible:true}&&AutomationProperties.GetName(control)=="解锁位置和大小",
+                   "保存布局并重建格子后保留锁定状态");
+            restored.Fold(true);restored.UpdateLayout();
+            expect(control is {IsVisible:true}&&CenteredHeader(restored),"收起后锁按钮仍可见，标题居中且无数字");
+            control?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            restored.Fold(false);restored.UpdateLayout();
+            int width=restored.Tile.Width;
+            handle.RaiseEvent(new DragDeltaEventArgs(-12,0){RoutedEvent=Thumb.DragDeltaEvent});
+            expect(!restored.Tile.Locked&&handle.IsVisible&&restored.Tile.Width==width-12,"收起时可点击解锁，展开后恢复缩放");
+        }finally{restored.Close();}
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));window.UpdateLayout();
+    }
+    static async Task ScrollChecks(Manager manager,string work,string output,Action<bool,string> expect){
+        var dir=Directory.CreateDirectory(Path.Combine(work,"滚动示例")).FullName;
+        var demo=new Profile{FollowDesktopSize=false,IconSize=44};
+        var tile=demo.NewGroup("项目资料");
+        tile.Width=336;tile.Height=225;tile.Auto=false;tile.ColorHex="#193952";
+        foreach(var name in new[]{"设计稿","方案.pdf","清单.xlsx","说明.txt","素材库","周报.docx","演示.pptx","图纸.pdf",
+                                  "参考图","分工.xlsx","笔记.txt","计划.docx","归档","简报.pdf","预算.xlsx","需求.txt"}){
+            var path=Path.Combine(dir,name);
+            if(Path.HasExtension(name))File.WriteAllText(path,"");else Directory.CreateDirectory(path);
+            tile.Paths.Add(path);
+        }
+        var window=new TileWindow(tile,demo,manager);
+        try{
+            window.Show();window.Place();
+            await Task.WhenAny(Task.WhenAll(tile.Paths.Select(Files.IconAsync)),Task.Delay(1500));
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            var viewer=Children<ScrollViewer>(window).Single(v=>v.Content is WrapPanel);
+            var bar=Children<ScrollBar>(viewer).FirstOrDefault(b=>b.Orientation==Orientation.Vertical&&b.IsVisible);
+            expect(CenteredHeader(window),"溢出时格子标题居中，左侧不显示数量");
+            expect(viewer.ScrollableHeight>0&&bar is {IsEnabled:true,ActualWidth:12},$"内容超出高度后显示窄竖向滚动条，实际宽度 {bar?.ActualWidth}，可用 {bar?.IsEnabled}");
+            if(bar==null)return;
+            var rail=Children<Grid>(bar).FirstOrDefault(g=>g.Name=="Rail");
+            var thumb=Children<Thumb>(bar).FirstOrDefault(t=>t.IsVisible);
+            var grip=thumb==null?null:Children<Border>(thumb).FirstOrDefault(b=>b.Name=="Grip");
+            expect(rail!=null&&(rail.Background==null||rail.Background is SolidColorBrush { Color.A:0 }),"滚动轨道透明");
+            expect(thumb is {IsHitTestVisible:true}&&grip is {IsVisible:true,ActualWidth:>0 and <=8,ActualHeight:>0}&&
+                   grip.CornerRadius.TopLeft>0&&grip.ActualWidth<thumb.ActualWidth,"可拖动区域宽于可见圆角滑块");
+            if(grip==null||thumb==null)return;
+            bool Contrast(bool light){
+                if(grip.Background is not SolidColorBrush brush)return false;
+                var alpha=brush.Color.A/255d*brush.Opacity*grip.Opacity*thumb.Opacity*bar.Opacity;
+                return alpha>0&&(alpha<1||bar.IsMouseOver)&&(brush.Color.R+brush.Color.G+brush.Color.B>382)==light;
+            }
+            expect(Contrast(true),"深色格子的滑块为半透明浅色");
+            SavePicture((Border)window.Content,Path.Combine(output,"overflow-tile.png"));
+            LockChecks(window,manager,work,output,expect);
+            double ThumbY()=>thumb.TranslatePoint(new Point(),bar).Y;
+            double start=ThumbY();
+            var track=Children<Track>(bar).Single();
+            bool Page(RepeatButton? button){
+                if(button?.Command is not RoutedCommand cmd||button.CommandTarget==null||!cmd.CanExecute(null,button.CommandTarget))return false;
+                cmd.Execute(null,button.CommandTarget);return true;
+            }
+            var down=Page(track.IncreaseRepeatButton);await Dispatcher.Yield(DispatcherPriority.Background);
+            expect(down&&viewer.VerticalOffset>0&&ThumbY()>start,"透明轨道下半部分执行向下翻页");
+            var up=Page(track.DecreaseRepeatButton);await Dispatcher.Yield(DispatcherPriority.Background);
+            expect(up&&viewer.VerticalOffset<1,"透明轨道上半部分执行向上翻页");
+            thumb.RaiseEvent(new DragStartedEventArgs(0,0){RoutedEvent=Thumb.DragStartedEvent});
+            thumb.RaiseEvent(new DragDeltaEventArgs(0,15){RoutedEvent=Thumb.DragDeltaEvent});
+            thumb.RaiseEvent(new DragCompletedEventArgs(0,15,false){RoutedEvent=Thumb.DragCompletedEvent});
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            expect(viewer.VerticalOffset>0&&ThumbY()>start,"通过滑块的拖动事件滚动内容");
+            viewer.ScrollToBottom();await Dispatcher.Yield(DispatcherPriority.Background);
+            expect(Math.Abs(viewer.VerticalOffset-viewer.ScrollableHeight)<1&&ThumbY()>start+1,"滚到底部时滑块同步下移");
+            viewer.ScrollToTop();await Dispatcher.Yield(DispatcherPriority.Background);
+            expect(viewer.VerticalOffset<1&&Math.Abs(ThumbY()-start)<1,"滚到顶部时滑块回到原位");
+            tile.ColorHex="#EFF5FA";window.StyleChanged();await Dispatcher.Yield(DispatcherPriority.Background);
+            expect(Contrast(false),"切换浅色格子后滑块变为半透明深色");
+            window.Fold(true);window.UpdateLayout();
+            expect(!bar.IsVisible&&!viewer.IsVisible&&CenteredHeader(window)&&Math.Abs(window.ActualHeight-TileWindow.Bar)<1,
+                   "收起后仅显示居中无计数标题栏，滚动条不占位");
+        }finally{window.Close();}
+    }
     static void SaveLab(Lab lab,string path){
         var root=(FrameworkElement)lab.Content;
         var visual=new DrawingVisual();
@@ -63,11 +179,11 @@ internal static class Checks {
     }
     internal static int Start(Application app,string path) {
         var output=Path.GetFullPath(path);
-        var work=Path.Combine(output,"case-"+Guid.NewGuid().ToString("N")[..8]);
+        var work=Path.Combine(output,"case-"+Guid.NewGuid().ToString("N").Substring(0,8));
         Directory.CreateDirectory(work);Store.Dir=Path.Combine(work,"配置");
         TileFiles.LegacyRoot=Path.Combine(work,"旧格子");
         var log=Path.Combine(output,"verification.txt");
-        File.WriteAllText(log,"栖格桌面 0.4.0    "+DateTime.Now+"\n");
+        File.WriteAllText(log,"栖格桌面 0.4.2    "+DateTime.Now+"\n");
         int failures=0;
         void Report(string line)=>File.AppendAllText(log,line+Environment.NewLine);
         void Expect(bool success,string name){Report((success?"PASS ":"FAIL ")+name);if(!success)failures++;}
@@ -86,6 +202,16 @@ internal static class Checks {
             instant.OpenMs=300;Store.Save(instant,oldLayout);
             Expect(Store.Read(oldLayout).OpenMs==300,"明确选择的 300 毫秒不重复迁移");
             var fn=Path.Combine(work,"例程.PDF");File.WriteAllText(fn,"no move");
+            Expect(Platform.Matches("项目?*.pDf","项目A1.PDF")&&!Platform.Matches("项目?.pdf","项目12.pdf"),"多字符和单字符通配以及大小写");
+            Expect(Platform.Absolute(@"D:\栖格\文件")&&Platform.Absolute(@"\\server\share")&&
+                   !Platform.Absolute(@"D:相对路径")&&!Platform.Absolute(@"\相对路径")&&Platform.TrimEnd(@"D:\")==@"D:\","区分绝对路径和盘符相对路径，保留盘符根目录");
+            var txt=Path.Combine(work,"图标甲.txt");var other=Path.Combine(work,"图标乙.txt");
+            File.WriteAllText(txt,"one");File.WriteAllText(other,"two");
+            var firstIcon=await Files.IconAsync(txt);var otherIcon=await Files.IconAsync(other);
+            Expect(firstIcon!=null&&firstIcon.IsFrozen&&ReferenceEquals(firstIcon,otherIcon),"同一系统图标索引共用冻结位图");
+            Files.InvalidateIcon(txt);
+            Expect(await Files.IconAsync(txt)!=null,"图标缓存失效后可再次载入");
+            Expect(Platform.Entries(new DirectoryInfo(work),true).Count(f=>f.FullName==txt)==1,"递归查找可见文件不重复");
             p.Classify(new[]{fn,fn,Path.Combine(work,"Tool.lnk"),Path.Combine(work,"log.tmp")});
             Expect(p.Tiles.Count==3&&p.Tiles[0].Paths.Count==1&&p.Tiles[1].Paths.Single()==fn,"规则匹配和重复引用");
             p.Assign(p.Tiles[0],fn);p.Classify(new[]{fn},true);
@@ -129,6 +255,7 @@ internal static class Checks {
             var viewer=(ScrollViewer)((Border)visual.Children[1]).Child;
             var entries=(WrapPanel)viewer.Content;
             Expect(entries.Children.Count==1&&((Border)entries.Children[0]).ToolTip?.ToString()==fn,"普通格子显示测试目录文件");
+            Expect(viewer.ScrollableHeight==0&&!Children<ScrollBar>(viewer).Any(b=>b.IsVisible),"内容未超出格子时隐藏滚动条");
             var image=(Image)((Grid)((StackPanel)((Border)entries.Children[0]).Child).Children[0]).Children[1];
             for(int i=0;i<15&&image.Source==null;i++)await Task.Delay(100);
             Expect(image.Source!=null,"从系统图像列表读取原始图标，图源宽度 "+(image.Source as BitmapSource)?.PixelWidth);
@@ -161,8 +288,10 @@ internal static class Checks {
                 reopened.Close();
             }
             real.Close();
+            await ScrollChecks(manager,work,output,Expect);
             var lab=new Lab(true);lab.Show();await Task.Delay(380);lab.InitTiles();await Task.Delay(200);
             Expect(lab.Tiles.Count==2,"两个独立格子窗口");
+            Expect(lab.Tiles.All(CenteredHeader),"模拟格子展开和收起时标题均居中且无数量");
             SaveLab(lab,Path.Combine(output,"lab.png"));
             SavePicture((FrameworkElement)lab.Tiles[0].Content,Path.Combine(output,"tile.png"));
             var left=lab.Tiles[0];

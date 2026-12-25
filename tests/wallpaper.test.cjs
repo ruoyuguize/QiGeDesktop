@@ -1,6 +1,7 @@
 const {chromium}=require("playwright");
 const {pathToFileURL}=require("url");
 const path=require("path");
+const fs=require("node:fs");
 const assert=require("node:assert/strict");
 (async()=>{
  const browser=await chromium.launch({channel:"msedge",headless:true});
@@ -18,7 +19,9 @@ const assert=require("node:assert/strict");
   assert.deepEqual(await counts(),[103,103,102,1,1,0]);
   await page.dispatchEvent("body","mouseup",{button:0});
   assert.deepEqual(await counts(),[103,104,102,1,1,1]);
-  await page.screenshot({path:".build/qa/web.png"});
+  const output=path.resolve(process.argv[2]||".build/qa");
+  fs.mkdirSync(output,{recursive:true});
+  await page.screenshot({path:path.join(output,"web.png")});
   await page.locator("button").click();
   assert.deepEqual(await counts(),[0,0,0,0,0,0]);
   assert.deepEqual(issues,[]);

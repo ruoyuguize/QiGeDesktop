@@ -11,8 +11,8 @@ internal static class TileAlignment {
     internal static Pixels Resolve(Tile tile,Pixels area,double scale){
         int width=Math.Min(area.Width,Px(tile.Width,scale));
         int height=Math.Min(area.Height,Px(tile.Folded?TileWindow.Bar:tile.Height,scale));
-        int x=(int)Math.Clamp(Math.Round(tile.X*scale),0,area.Width-width);
-        int y=(int)Math.Clamp(Math.Round(tile.Y*scale),0,area.Height-height);
+        int x=(int)Platform.Clamp(Math.Round(tile.X*scale),0,area.Width-width);
+        int y=(int)Platform.Clamp(Math.Round(tile.Y*scale),0,area.Height-height);
         return new(area.Left+x,area.Top+y,width,height);
     }
 
@@ -24,14 +24,14 @@ internal static class TileAlignment {
         // An expanded tile close to the bottom edge may be temporarily shifted up.
         // Don't turn that projection, or a reduced work area, into a permanent edit.
         if(switched||rect.X!=expected.X)
-            tile.X=(int)Math.Round(Math.Clamp(rect.X-area.Left,0,Math.Max(0,area.Width-rect.Width))/scale);
+            tile.X=(int)Math.Round(Platform.Clamp(rect.X-area.Left,0,Math.Max(0,area.Width-rect.Width))/scale);
         if(switched||rect.Y!=expected.Y)
-            tile.Y=(int)Math.Round(Math.Clamp(rect.Y-area.Top,0,Math.Max(0,area.Height-rect.Height))/scale);
+            tile.Y=(int)Math.Round(Platform.Clamp(rect.Y-area.Top,0,Math.Max(0,area.Height-rect.Height))/scale);
         if(!moving&&!switched){
             if(Math.Abs(rect.Width-expected.Width)>1)
-                tile.Width=Math.Clamp((int)Math.Round(rect.Width/scale),206,3000);
+                tile.Width=Platform.Clamp((int)Math.Round(rect.Width/scale),206,3000);
             if(!tile.Folded&&Math.Abs(rect.Height-expected.Height)>1)
-                tile.Height=Math.Clamp((int)Math.Round(rect.Height/scale),130,2200);
+                tile.Height=Platform.Clamp((int)Math.Round(rect.Height/scale),130,2200);
         }
         return old!=(tile.Screen,tile.X,tile.Y,tile.Width,tile.Height);
     }

@@ -1,8 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Compact Condition="'$(Compact)' == ''">true</Compact>
+    <TargetFramework Condition="'$(Compact)' == 'true'">net48</TargetFramework>
+    <TargetFramework Condition="'$(Compact)' != 'true'">net10.0-windows</TargetFramework>
+    <RuntimeIdentifier Condition="'$(Compact)' != 'true'">win-x64</RuntimeIdentifier>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <!-- WPF owns the message loop and the PerMonitorV2 manifest. WinForms provides tray and display helpers. -->
@@ -11,7 +15,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>栖格桌面</AssemblyName>
     <RootNamespace>QiGe</RootNamespace>
-    <Version>0.4.0</Version>
+    <Version>0.4.2</Version>
     <Description>栖格桌面与壁纸交互实验室</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>qige.ico</ApplicationIcon>
@@ -19,9 +23,15 @@
     <AppHostRelativeDotNet>runtime</AppHostRelativeDotNet>
     <SelfContained>false</SelfContained>
     <NuGetAudit>false</NuGetAudit>
-    <RestoreSources>$(MSBuildThisFileDirectory)</RestoreSources>
+    <RestoreSources Condition="'$(Compact)' != 'true'">$(MSBuildThisFileDirectory)</RestoreSources>
+    <RestoreSources Condition="'$(Compact)' == 'true'">https://api.nuget.org/v3/index.json</RestoreSources>
     <PublishReadyToRun>false</PublishReadyToRun>
   </PropertyGroup>
+  <ItemGroup Condition="'$(Compact)' == 'true'">
+    <Reference Include="Microsoft.CSharp" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
+  </ItemGroup>
   <ItemGroup>
     <Resource Include="qige.ico" />
   </ItemGroup>

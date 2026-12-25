@@ -1,4 +1,5 @@
 using Pixels=System.Drawing.Rectangle;
+using AutomationProperties=System.Windows.Automation.AutomationProperties;
 
 namespace QiGe;
 
@@ -8,14 +9,14 @@ internal sealed class TileWindow : Window {
     internal readonly Profile Profile;
     readonly Manager? Manager;
     internal readonly Lab? Lab;
-    internal nint Hwnd=>Native.Handle(this);
+    internal nint Hwnd {get;private set;}
     readonly Border shell,surface;
     readonly Grid frame=new();
     readonly TextBlock label=Txt("",14.5,"White",true);
-    readonly TextBlock count=Txt("",12,"#B9D5E2");
+    readonly ScrollViewer scroll;
     readonly WrapPanel items=new();
     readonly RowDefinition head=new(){Height=new GridLength(Bar-2)};
-    readonly Button fold,menuButton;
+    readonly Button fold,menuButton,lockButton;
     readonly TextBox editor=new(){Visibility=Visibility.Collapsed,FontSize=14.5,FontWeight=FontWeights.SemiBold,
         TextAlignment=TextAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center,
         VerticalAlignment=VerticalAlignment.Center,Height=29,Padding=M(3,1,3,1),MaxLength=256,
@@ -28,7 +29,7 @@ internal sealed class TileWindow : Window {
     Native.RectI before;
     double dragScale;
     bool moving,dragged,busy,menu,opening,closed,renameClick,editing;
-    public bool IsBusy=>moving||busy||menu||editing||resize.IsDragging;
+    public bool IsBusy=>moving||busy||menu||editing||resize.IsDragging||scroll.IsMouseCaptureWithin;
 
     public TileWindow(Tile tile,Profile p,Manager? manager,Lab? lab=null){
         pending.Tick+=(_,_)=>OnDelay();
@@ -39,19 +40,23 @@ internal sealed class TileWindow : Window {
         Width=tile.Width;Height=tile.Folded?Bar:tile.Height;Left=0;Top=0;
         menuButton=IconBtn("\uE712","格子菜单",()=>OpenMenu());
         fold=IconBtn("\uE70E","展开或收起",()=>Fold(!Tile.Folded));
+        lockButton=IconBtn("\uE785","锁定位置和大小",ToggleLock);
+        lockButton.HorizontalAlignment=HorizontalAlignment.Left;
+        lockButton.Margin=M(5);
+        AutomationProperties.SetAutomationId(lockButton,"TileLock");
         var title=new Grid();
         title.ColumnDefinitions.Add(new(){Width=new(65)});
         title.ColumnDefinitions.Add(new());
         title.ColumnDefinitions.Add(new(){Width=new(65)});
+        title.Children.Add(lockButton);
         var actions=Row(menuButton,fold);
         Grid.SetColumn(actions,2);title.Children.Add(actions);
-        title.Children.Add(count.Gap(left:12));
         label.TextWrapping=TextWrapping.NoWrap;label.TextTrimming=TextTrimming.CharacterEllipsis;
         label.HorizontalAlignment=HorizontalAlignment.Center;label.TextAlignment=TextAlignment.Center;
-        if(manager!=null){label.Cursor=Cursors.IBeam;label.ToolTip="单击修改名称，拖动移动格子";}
+        if(manager!=null)label.Cursor=Cursors.IBeam;
         Grid.SetColumn(label,1);title.Children.Add(label);
         Grid.SetColumn(editor,1);title.Children.Add(editor);
-        System.Windows.Automation.AutomationProperties.SetName(editor,"格子名称");
+        AutomationProperties.SetName(editor,"格子名称");
         editor.PreviewKeyDown+=(_,e)=>{
             if(e.Key is not (Key.Enter or Key.Escape))return;
             e.Handled=true;EndEdit(e.Key==Key.Enter);
@@ -63,8 +68,8 @@ internal sealed class TileWindow : Window {
         grab.MouseLeftButtonDown+=(_,e)=>{
             if(editing||IsButton(e.OriginalSource as DependencyObject))return;
             if(e.ClickCount>1){Fold(!Tile.Folded);e.Handled=true;return;}
-            renameClick=manager!=null&&label.IsMouseOver;
-            if(Tile.Locked&&!renameClick)return;
+            renameClick=manager!=null&&e.OriginalSource==label;
+            if(Tile.Locked&&!renameClick){e.Handled=true;return;}
             if(!Native.GetCursorPos(out anchor)||!Native.GetWindowRect(Hwnd,out before))return;
             pending.Stop();dragScale=WindowScale();dragged=false;
             if(Manager!=null)Activate();
@@ -94,7 +99,14 @@ internal sealed class TileWindow : Window {
         grab.MouseRightButtonUp+=(_,e)=>{if(!editing){e.Handled=true;OpenMenu();}};
         frame.RowDefinitions.Add(head);frame.RowDefinitions.Add(new());
         frame.Children.Add(grab);
-        var scroll=new ScrollViewer{Content=items,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Padding=M(6,5,6,8)};
+        scroll=new ScrollViewer{Content=items,Template=TileScrollTemplate,
+            VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Padding=M(6,5,6,8)};
+        scroll.IsMouseCaptureWithinChanged+=(_,_)=>Schedule();
+        scroll.PreviewMouseLeftButtonDown+=(_,e)=>{
+            if(Manager==null)return;
+            for(var el=e.OriginalSource as DependencyObject;el is Visual&&el!=scroll;el=VisualTreeHelper.GetParent(el))
+                if(el is ScrollBar){Activate();break;}
+        };
         surface=Box(scroll,"Transparent",0,0);
         surface.MouseRightButtonUp+=(_,e)=>{if(!e.Handled){e.Handled=true;OpenMenu();}};
         Grid.SetRow(surface,1);frame.Children.Add(surface);
@@ -112,19 +124,19 @@ internal sealed class TileWindow : Window {
             if(!Native.GetWindowRect(Hwnd,out var a))return;
             int right=wa.Right,bottom=wa.Bottom;
             if(Lab!=null&&Lab.Area(out var r)){right=r.R;bottom=r.B;}
-            int maxW=Math.Clamp((int)((right-a.L)/scale.DpiScaleX),206,3000);
-            int maxH=Math.Clamp((int)((bottom-a.T)/scale.DpiScaleY),130,2200);
-            Width=Tile.Width=(int)Math.Clamp(Math.Round(Width+e.HorizontalChange),206,maxW);
-            Height=Tile.Height=(int)Math.Clamp(Math.Round(Height+e.VerticalChange),130,maxH);
+            int maxW=Platform.Clamp((int)((right-a.L)/scale.DpiScaleX),206,3000);
+            int maxH=Platform.Clamp((int)((bottom-a.T)/scale.DpiScaleY),130,2200);
+            Width=Tile.Width=(int)Platform.Clamp(Math.Round(Width+e.HorizontalChange),206,maxW);
+            Height=Tile.Height=(int)Platform.Clamp(Math.Round(Height+e.VerticalChange),130,maxH);
         };
         resize.DragCompleted+=(_,_)=>{Remember();Schedule();};
         Grid.SetRow(resize,1);frame.Children.Add(resize);
         shell=Box(frame,"Transparent",12,0,"#42FFFFFF");shell.ClipToBounds=true;Content=shell;
         shell.SizeChanged+=(_,_)=>ClipCorners();
         MouseEnter+=(_,_)=>Schedule();MouseLeave+=(_,_)=>Schedule();
-        SourceInitialized+=(_,_)=>HwndSource.FromHwnd(Hwnd)?.AddHook(WndProc);
+        SourceInitialized+=(_,_)=>{Hwnd=Native.Handle(this);HwndSource.FromHwnd(Hwnd)?.AddHook(WndProc);};
         Closing+=(_,_)=>{if(CaptureLayout())Manager?.Changed();};
-        Closed+=(_,_)=>{closed=true;pending.Stop();};
+        Closed+=(_,_)=>{closed=true;pending.Stop();Hwnd=0;};
         IsVisibleChanged+=(_,_)=>{if(!IsVisible)pending.Stop();else Schedule();};
         if(manager!=null){
             AllowDrop=!tile.Mapped;
@@ -208,10 +220,11 @@ internal sealed class TileWindow : Window {
             Math.Min(a.Height,Tile.Folded?Bar:Tile.Height),0x14);
     }
     void DragTo(Native.Pt now,bool finish){
+        if(Tile.Locked)return;
         if(Lab!=null){
             if(Lab.Area(out var bounds)){
-                MoveRaw(Math.Clamp(before.L+now.X-anchor.X,bounds.L,Math.Max(bounds.L,bounds.R-before.W)),
-                    Math.Clamp(before.T+now.Y-anchor.Y,bounds.T,Math.Max(bounds.T,bounds.B-before.H)));
+                MoveRaw(Platform.Clamp(before.L+now.X-anchor.X,bounds.L,Math.Max(bounds.L,bounds.R-before.W)),
+                    Platform.Clamp(before.T+now.Y-anchor.Y,bounds.T,Math.Max(bounds.T,bounds.B-before.H)));
             }
             return;
         }
@@ -227,8 +240,8 @@ internal sealed class TileWindow : Window {
         if(!finish){MoveRaw(rect.X,rect.Y);return;}
         // Use the monitor under the released cursor, not whichever monitor still
         // happens to contain most of a tile straddling two displays.
-        rect.X=Math.Clamp(rect.X,area.Left,area.Right-rect.Width);
-        rect.Y=Math.Clamp(rect.Y,area.Top,area.Bottom-rect.Height);
+        rect.X=Platform.Clamp(rect.X,area.Left,area.Right-rect.Width);
+        rect.Y=Platform.Clamp(rect.Y,area.Top,area.Bottom-rect.Height);
         Native.SetWindowPos(Hwnd,0,rect.X,rect.Y,rect.Width,rect.Height,0x14);
     }
     internal void Place(){
@@ -287,8 +300,13 @@ internal sealed class TileWindow : Window {
     internal void Fold(bool folded) {
         pending.Stop();
         Tile.Folded=folded;Height=folded?Bar:Tile.Height;
-        SyncFold();if(Lab==null)Place();
+        SyncHeader();if(Lab==null)Place();
         Manager?.Changed();Lab?.Folded();
+    }
+    void ToggleLock(){
+        Tile.Locked=!Tile.Locked;
+        SyncHeader();
+        Manager?.LayoutMoved();
     }
     internal void StyleChanged(){Sync();Schedule();}
     void Sync(){
@@ -298,15 +316,22 @@ internal sealed class TileWindow : Window {
         shell.Background=Tinted(color,alpha);
         shell.BorderBrush=alpha==0?Brushes.Transparent:B("#42FFFFFF");
         ClipCorners();
-        label.Foreground=count.Foreground=B(ink);
+        label.Foreground=scroll.Foreground=B(ink);
         foreach(var c in captions)c.Foreground=B(ink);
         var contrast=alpha<55?new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=4,ShadowDepth=1,Opacity=.95}:null;
-        label.Effect=count.Effect=contrast;
+        label.Effect=contrast;
         foreach(var c in captions)c.Effect=contrast;
         menuButton.Content=Glyph("\uE712",14,ink);
-        SyncFold();
+        SyncHeader();
     }
-    void SyncFold(){
+    void SyncHeader(){
+        var action=Tile.Locked?"解锁位置和大小":"锁定位置和大小";
+        lockButton.ToolTip=action;
+        AutomationProperties.SetName(lockButton,action);
+        var icon=Glyph(Tile.Locked?"\uE72E":"\uE785",15,ink);
+        icon.Effect=label.Effect;
+        lockButton.Content=icon;
+        if(Manager!=null)label.ToolTip=Tile.Locked?"单击修改名称，位置已锁定":"单击修改名称，拖动移动格子";
         fold.Content=Glyph(Tile.Folded?"\uE70D":"\uE70E",14,ink);
         surface.Visibility=Tile.Folded?Visibility.Collapsed:Visibility.Visible;
         resize.Visibility=Tile.Folded||Tile.Locked?Visibility.Collapsed:Visibility.Visible;
@@ -316,10 +341,9 @@ internal sealed class TileWindow : Window {
         if(Lab!=null){
             foreach(var sample in new[]{("编辑器","\uE70F","#91D4FF"),("终端","\uE756","#89E2D0"),("工程","\uE8B7","#FFD186"),("文档","\uE8A5","#A9BFF8"),("相册","\uEB9F","#FFBCB9"),("设置","\uE713","#B6EAD8")})
                 items.Children.Add(Entry("",sample.Item1,sample.Item2,sample.Item3));
-            count.Text="6";if(IsVisible)Schedule();return;
+            if(IsVisible)Schedule();return;
         }
         var files=Manager!.Paths(Tile,out var err);
-        count.Text=files.Length.ToString();
         if(files.Length==0||err!=null){
             var hint=Caption(err??(Tile.Mapped?"这个目录暂时为空":"拖进来分组，拖回桌面解除\n文件始终保留在原路径"),12.5);
             hint.TextAlignment=TextAlignment.Center;
@@ -390,7 +414,7 @@ internal sealed class TileWindow : Window {
     void OpenMenu(){
         var m=MenuOf(MI(Tile.Folded?"展开格子":"收起格子",()=>Fold(!Tile.Folded)),
             MI("自动收起",()=>{Tile.Auto=!(Tile.Auto??Profile.AutoFold);Manager?.Changed();Schedule();},Tile.Auto??Profile.AutoFold),
-            MI("锁定位置和大小",()=>{Tile.Locked=!Tile.Locked;Sync();Manager?.Changed();},Tile.Locked));
+            MI("锁定位置和大小",ToggleLock,Tile.Locked));
         if(Manager!=null){
             m.Items.Add(MI("跟随全局收起设置",()=>{Tile.Auto=null;Manager.Changed();Schedule();},Tile.Auto==null));
             if(Tile.Mapped)m.Items.Add(MI("打开映射目录",()=>Native.Open(Tile.Folder)));

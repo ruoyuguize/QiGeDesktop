@@ -71,7 +71,7 @@ internal sealed partial class Manager {
         try{
             testingDesktop=true;
             var clock=Stopwatch.StartNew();
-            BeginWarmup();await warmTask.WaitAsync(TimeSpan.FromSeconds(8));
+            BeginWarmup(true);await warmTask.WaitAsync(TimeSpan.FromSeconds(8));
             if(Complete||DesktopView.Hidden()||parked.Count!=snapshot.Length||parked.Values.Any(i=>i.IsVisible))
                 throw new InvalidOperationException(IconWarning??"预加载时出现多余窗口或图标数异常");
             Report($"后台准备 {clock.ElapsedMilliseconds} ms，显示前准备了 {parked.Count} 个不可见图标，原生图标保持可用。");
@@ -138,9 +138,15 @@ internal sealed partial class Manager {
         }
         Report(samples.Count>0?"PASS":"PASS 分组与恢复，桌面被遮挡时只验证窗口范围");
     }
-    // Inactive windows are primed at zero opacity, then kept hidden. Rendering
-    // the active set together avoids loading placeholders one icon at a time.
+    // Short-lived reuse for a drop immediately followed by a drag back out.
+    // Never keep a second window for every file already in the user's tiles.
     readonly Dictionary<string,LooseIcon> parked=new(StringComparer.OrdinalIgnoreCase);
+    long lastPark;
+    void ReleaseParked(){
+        if(parked.Count==0||preparing||draggingItem||Platform.GetTickCount64()-lastPark<8000)return;
+        foreach(var icon in parked.Values)icon.Close();
+        parked.Clear();
+    }
     DesktopGlyph[]? snapshot;
     int generation;
     bool preparing;
@@ -170,14 +176,17 @@ internal sealed partial class Manager {
         if(!Available||Complete||Preview||preparing)return;
         // Explorer can move its icons without a file notification. Take a
         // fresh snapshot while Explorer's drag is still in progress.
-        if(Environment.TickCount64-lastSample>1200)BeginWarmup();
+        if(parked.Count==0||Platform.GetTickCount64()-lastSample>1200)BeginWarmup(true);
     }
     long lastSample;
-    void BeginWarmup(){
+    void BeginWarmup(bool incomingDrop=false){
         if(!Available||preparing||(Preview&&!testingDesktop))return;
-        warmTask=PrepareDesktop(++generation);
+        warmTask=PrepareDesktop(++generation,incomingDrop);
     }
-    async Task PrepareDesktop(int id){
+    HashSet<string> GroupedPaths()=>Windows.Where(w=>!w.Tile.Mapped&&w.IsVisible)
+        .SelectMany(w=>w.Tile.Paths.Count<=500?w.Tile.Paths.AsEnumerable():Files.Sorted(TileFiles.Visible(w.Tile),w.Tile.Sort).Take(500))
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    async Task PrepareDesktop(int id,bool incomingDrop){
         preparing=true;
         try{
             if(!Complete&&DesktopView.Hidden())return;
@@ -185,9 +194,19 @@ internal sealed partial class Manager {
             var glyphs=await ReadDesktopAsync();
             if(id!=generation||!Available)return;
             if(glyphs.Length==0){RestoreIcons();return;}
-            if(!Complete)lease.Prepare();
             foreach(var g in glyphs)if(g.Path.StartsWith("::"))Files.ShellNames[g.Path]=g.Name;
-            var all=Task.WhenAll(glyphs.Select(g=>Files.IconAsync(g.Path)));
+            var visible=Remainder(glyphs,GroupedPaths());
+            // With no desktop files in tiles, leave Explorer in charge. A drag entering
+            // a tile requests a fresh snapshot before the first drop.
+            if(!Complete&&!incomingDrop&&visible.Length==glyphs.Length){
+                snapshot=glyphs;lastSample=Platform.GetTickCount64();
+                preparing=false;
+                if(loose.Count!=0)SyncVirtual();
+                return;
+            }
+            if(!Complete)lease.Prepare();
+            var all=Task.WhenAll(visible.Where(g=>!loose.ContainsKey(g.Path)&&!parked.ContainsKey(g.Path))
+                .Select(g=>Files.IconAsync(g.Path)));
             // Do not hold up unrelated icons indefinitely for a slow shell extension.
             await Task.WhenAny(all,Task.Delay(1600));
             if(id!=generation||!Available)return;
@@ -197,7 +216,7 @@ internal sealed partial class Manager {
             }
             if(!Complete){
                 int n=0;
-                foreach(var g in glyphs){
+                foreach(var g in visible){
                     if(!parked.ContainsKey(g.Path)){
                         var i=NewIcon(g);parked.Add(g.Path,i);
                         i.Prepare(g);
@@ -211,7 +230,7 @@ internal sealed partial class Manager {
                     if(id!=generation||!Available)return;
                 }
             }
-            snapshot=glyphs;lastSample=Environment.TickCount64;
+            snapshot=glyphs;lastPark=lastSample=Platform.GetTickCount64();
             preparing=false;
             if(draggingItem){QueueSync();return;}
             SyncVirtual();
@@ -222,7 +241,7 @@ internal sealed partial class Manager {
     void Park(string path){
         if(!loose.Remove(path,out var icon))return;
         if(icon.Hwnd==iconTop)iconTop=loose.Values.LastOrDefault()?.Hwnd??0;
-        icon.Hide();parked[path]=icon;
+        icon.Hide();parked[path]=icon;lastPark=Platform.GetTickCount64();
     }
     void SyncVirtual(){
         if((Preview&&!testingDesktop)||quitting||draggingItem)return;
@@ -230,9 +249,7 @@ internal sealed partial class Manager {
             if(!Available){RestoreIcons();return;}
             if(preparing)return;
             if(snapshot==null){BeginWarmup();return;}
-            var grouped=Windows.Where(w=>!w.Tile.Mapped&&w.IsVisible)
-                .SelectMany(w=>w.Tile.Paths.Count<=500?w.Tile.Paths.AsEnumerable():Files.Sorted(TileFiles.Visible(w.Tile),w.Tile.Sort).Take(500))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var grouped=GroupedPaths();
             var keep=Remainder(snapshot,grouped);
             if(keep.Length==snapshot.Length){
                 transition++;
@@ -369,7 +386,7 @@ internal sealed partial class Manager {
 // One small layered window per ungrouped icon. Transparent corners and all
 // space between these windows belong to the desktop, even on a second screen.
 internal sealed class LooseIcon:Window {
-    internal nint Hwnd=>Native.Handle(this);
+    internal nint Hwnd {get;private set;}
     readonly Image image=new(){Stretch=Stretch.Uniform};
     readonly int px;
     DesktopGlyph? last;
@@ -408,7 +425,8 @@ internal sealed class LooseIcon:Window {
             menu.PlacementTarget=this;menu.Placement=PlacementMode.MousePoint;menu.IsOpen=true;
         };
         Content=card;
-        SourceInitialized+=(_,_)=>HwndSource.FromHwnd(Hwnd)?.AddHook(NoActivate);
+        SourceInitialized+=(_,_)=>{Hwnd=Native.Handle(this);HwndSource.FromHwnd(Hwnd)?.AddHook(NoActivate);};
+        Closed+=(_,_)=>Hwnd=0;
     }
     static nint NoActivate(nint h,int msg,nint wp,nint lp,ref bool handled){
         if(msg!=0x21)return 0;handled=true;return 3;
@@ -435,8 +453,8 @@ internal sealed class LooseIcon:Window {
         Width=Math.Max(size+8,72);Height=size+37;
         var width=(int)Math.Round(Width*scale);
         var height=(int)Math.Round(Height*scale);
-        x=Math.Clamp(x-(width-px)/2,wa.Left,Math.Max(wa.Left,wa.Right-width));
-        y=Math.Clamp(y,wa.Top,Math.Max(wa.Top,wa.Bottom-height));
+        x=Platform.Clamp(x-(width-px)/2,wa.Left,Math.Max(wa.Left,wa.Right-width));
+        y=Platform.Clamp(y,wa.Top,Math.Max(wa.Top,wa.Bottom-height));
         if(!Native.SetWindowPos(Hwnd,0,x,y,width,height,0x14))
             throw new InvalidOperationException("无法放置桌面图标。");
     }

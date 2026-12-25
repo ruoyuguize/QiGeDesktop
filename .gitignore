@@ -10,7 +10,8 @@
 /.QiGeDesktop/
 **/node_modules/
 layout.json*
-before-sort.json
+before-sort.json*
+栖格布局*.json*
 restore-icons.pending
 .env
 .env.*

@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.IO.Enumeration;
 namespace QiGe;
 
 internal sealed class Tile {
@@ -26,9 +25,9 @@ internal sealed class Tile {
     public bool Accepts(string path) {
         if(Mapped||path.StartsWith("::"))return false;
         bool dir=Directory.Exists(path);
-        foreach(var raw in Rules.Split(new[]{',','，',';','；',' '},StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)){
+        foreach(var raw in Rules.Split(new[]{',','，',';','；',' '},StringSplitOptions.RemoveEmptyEntries).Select(s=>s.Trim()).Where(s=>s.Length>0)){
             if(raw=="文件夹"&&dir)return true;
-            if(!dir&&FileSystemName.MatchesSimpleExpression(raw.StartsWith('.')?"*"+raw:raw,Path.GetFileName(path),true))return true;
+            if(!dir&&Platform.Matches(raw[0]=='.'?"*"+raw:raw,Path.GetFileName(path)))return true;
         }
         return false;
     }
@@ -119,18 +118,18 @@ internal sealed class Profile {
     public void Normalize(){
         if(Tiles==null||Excluded==null||Tiles.Count>200||Tiles.Any(t=>t==null||string.IsNullOrWhiteSpace(t.Title)||t.Folder==null||t.Rules==null||t.Paths==null||!Guid.TryParseExact(t.Id,"N",out _))||Tiles.Select(t=>t.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=Tiles.Count)
             throw new InvalidDataException("布局文件内容不完整");
-        OpenMs=Math.Clamp(OpenMs,0,3000);CloseMs=Math.Clamp(CloseMs,150,10000);
+        OpenMs=Platform.Clamp(OpenMs,0,3000);CloseMs=Platform.Clamp(CloseMs,150,10000);
         static string? Hex(string? value)=>value is {Length:7}&&value[0]=='#'&&value.Skip(1).All(Uri.IsHexDigit)?value.ToUpperInvariant():null;
-        IconSize=Math.Clamp(IconSize,16,256);Opacity=Math.Clamp(Opacity,0,100);
-        ColorHex=Hex(ColorHex);Radius=Math.Clamp(Radius,0,32);
+        IconSize=Platform.Clamp(IconSize,16,256);Opacity=Platform.Clamp(Opacity,0,100);
+        ColorHex=Hex(ColorHex);Radius=Platform.Clamp(Radius,0,32);
         if(HotKey==null||HotKey.Length!=1||HotKey[0] is <'A' or >'Z')HotKey="G";
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var t in Tiles){
             t.Id=t.Id.ToLowerInvariant();t.ColorHex=Hex(t.ColorHex);
-            if(t.Opacity is int opacity)t.Opacity=Math.Clamp(opacity,0,100);
-            if(t.Radius is int r)t.Radius=Math.Clamp(r,0,32);
-            t.Width=Math.Clamp(t.Width,206,3000); t.Height=Math.Clamp(t.Height,130,2200);
-            t.Tone=Math.Clamp(t.Tone,0,3);t.Sort=Math.Clamp(t.Sort,0,3);
+            if(t.Opacity is int opacity)t.Opacity=Platform.Clamp(opacity,0,100);
+            if(t.Radius is int r)t.Radius=Platform.Clamp(r,0,32);
+            t.Width=Platform.Clamp(t.Width,206,3000); t.Height=Platform.Clamp(t.Height,130,2200);
+            t.Tone=Platform.Clamp(t.Tone,0,3);t.Sort=Platform.Clamp(t.Sort,0,3);
             t.Paths=t.Mapped?new():t.Paths.Where(p=>!string.IsNullOrWhiteSpace(p)&&seen.Add(p)).ToList();
         }
     }
@@ -191,27 +190,16 @@ internal static class Files {
     internal static string[] Roots()=>new[]{Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)}
         .Where(s=>Directory.Exists(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     internal static string[] Visible(string dir){
-        var opts=new EnumerationOptions{IgnoreInaccessible=false,AttributesToSkip=FileAttributes.Hidden|FileAttributes.System};
-        return Directory.EnumerateFileSystemEntries(dir,"*",opts).Where(s=>!Profile.Eq(Path.GetFileName(s),"desktop.ini")).ToArray();
+        return Platform.Entries(new DirectoryInfo(dir),false).Select(e=>e.FullName).Where(s=>!Profile.Eq(Path.GetFileName(s),"desktop.ini")).ToArray();
     }
     // Desktop virtual objects are kept alongside filesystem entries, never moved.
     internal static string[] Desktop(bool requireShell){
         var roots=Roots();
         if(roots.Length==0)throw new IOException("未找到可读取的桌面目录。");
         var paths=roots.SelectMany(Visible).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if(requireShell){
-            dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application",true)!)!;
-            dynamic folder=shell.NameSpace(0);
-            if(folder==null)throw new IOException("无法读取系统桌面。");
-            dynamic items=folder.Items();
-            for(int i=0;i<(int)items.Count;i++){
-                dynamic item=items.Item(i);
-                string p=(string)item.Path;
-                if(string.IsNullOrEmpty(p))throw new IOException("存在无法识别的桌面对象。");
-                if(p.StartsWith("::"))ShellNames[p]=(string)item.Name;
-                else if(!Path.IsPathFullyQualified(p))throw new IOException("无法核实特殊项目 "+(string)item.Name);
-                paths.Add(p);
-            }
+        if(requireShell)foreach(var item in DesktopSnapshot.Read()){
+            if(item.Path.StartsWith("::"))ShellNames[item.Path]=item.Name;
+            paths.Add(item.Path);
         }
         return paths.OrderBy(Title,StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
@@ -245,36 +233,92 @@ internal static class Files {
     }
     [DllImport("shell32.dll",ExactSpelling=true)]static extern int SHGetImageList(int size,ref Guid iid,out nint images);
     [DllImport("comctl32.dll")]static extern nint ImageList_GetIcon(nint images,int index,uint flags);
-    static readonly Dictionary<string,Task<ImageSource?>> Icons=new(StringComparer.OrdinalIgnoreCase);
+    // Keep in-flight work, not every decoded native bitmap the user has ever seen.
+    sealed class IconEntry {
+        internal Task<ImageSource?>? Pending;
+        internal WeakReference<ImageSource>? Bitmap;
+        internal (nint List,int Index) Key;
+        internal bool Invalid;
+    }
+    static readonly Dictionary<string,IconEntry> Icons=new(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<(nint List,int Index),WeakReference<ImageSource>> Pictures=new();
     static readonly SemaphoreSlim Slots=new(3);
-    internal static async void FillIcon(Image image,string path,UIElement fallback){
-        var bitmap=await IconAsync(path);
-        if(bitmap!=null){image.Source=bitmap;fallback.Visibility=Visibility.Hidden;}
+    internal static void FillIcon(Image image,string path,UIElement fallback){
+        var task=IconAsync(path);
+        if(task.Status!=TaskStatus.RanToCompletion){
+            // A slow shell extension must not pin an entire discarded tile through its visual tree.
+            FillLater(task,new(image),new(fallback));return;
+        }
+        if(task.Result is {} bitmap){image.Source=bitmap;fallback.Visibility=Visibility.Hidden;}
     }
-    // Requests and cache mutations are confined to the UI thread. The actual
-    // Shell lookup is bounded and shared by the tile and desktop presentations.
+    static async void FillLater(Task<ImageSource?> task,WeakReference<Image> target,WeakReference<UIElement> placeholder){
+        var bitmap=await task;
+        if(bitmap!=null&&target.TryGetTarget(out var image)&&placeholder.TryGetTarget(out var fallback)){
+            image.Source=bitmap;fallback.Visibility=Visibility.Hidden;
+        }
+    }
+    // Callers on the UI thread share the same request for a path. Once the last
+    // visual releases a bitmap both cache levels allow its pixels to be collected.
     internal static Task<ImageSource?> IconAsync(string path){
-        if(Icons.TryGetValue(path,out var value))return value;
-        if(Icons.Count>=1024)Icons.Remove(Icons.Keys.First());
-        return Icons[path]=LoadIcon(path);
+        if(Icons.TryGetValue(path,out var entry)){
+            if(entry.Pending!=null)return entry.Pending;
+            if(entry.Bitmap!=null&&entry.Bitmap.TryGetTarget(out var bitmap))return Task.FromResult<ImageSource?>(bitmap);
+        }else{
+            if(Icons.Count>=1024)Icons.Remove(Icons.Keys.First());
+            Icons[path]=entry=new();
+        }
+        var task=LoadIcon(path,entry);
+        if(!task.IsCompleted)entry.Pending=task;
+        return task;
     }
-    internal static void InvalidateIcon(string path)=>Icons.Remove(path);
-    static async Task<ImageSource?> LoadIcon(string path){
+    internal static void InvalidateIcon(string path){
+        if(!Icons.TryGetValue(path,out var entry))return;
+        Icons.Remove(path);
+        lock(Pictures){
+            entry.Invalid=true;
+            if(Pictures.TryGetValue(entry.Key,out var cached)&&cached==entry.Bitmap)Pictures.Remove(entry.Key);
+        }
+    }
+    static async Task<ImageSource?> LoadIcon(string path,IconEntry entry){
         await Slots.WaitAsync();
-        try {
-            return await Task.Run<ImageSource?>(()=>{
-                var systemList=SystemIcon(path,out var info);
-                if(systemList==0)return null;
-                var iid=new Guid("46EB5926-582E-4017-9FDF-E8998DAA0950");
-                if(SHGetImageList(2,ref iid,out var large)>=0&&large!=0){
-                    try{info.icon=ImageList_GetIcon(large,info.index,1);}
-                    finally{Marshal.Release(large);}
-                }
-                if(info.icon==0)info.icon=ImageList_GetIcon(systemList,info.index,1);
-                if(info.icon==0)return null;
-                try{var b=Imaging.CreateBitmapSourceFromHIcon(info.icon,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());b.Freeze();return b;}
-                finally{Native.DestroyIcon(info.icon);}
-            });
-        } catch(Exception){return null;}finally{Slots.Release();}
+        try{return await Task.Run(()=>ReadIcon(path,entry));}
+        catch(Exception){return null;}
+        finally{entry.Pending=null;Slots.Release();}
+    }
+    static ImageSource? ReadIcon(string path,IconEntry entry){
+        var systemList=SystemIcon(path,out var info);
+        if(systemList==0)return null;
+        // Use the real shell image index, never just the extension. Custom folder
+        // icons, applications and shortcut targets can have different icons.
+        var key=(systemList,info.index);
+        lock(Pictures){
+            if(entry.Invalid)return null;
+            entry.Key=key;
+            if(Pictures.TryGetValue(key,out var cached)&&cached.TryGetTarget(out var existing)){
+                entry.Bitmap=cached;return existing;
+            }
+        }
+        // Never hold the cache lock during a shell call or pixel conversion.
+        var iid=new Guid("46EB5926-582E-4017-9FDF-E8998DAA0950");
+        if(SHGetImageList(2,ref iid,out var large)>=0&&large!=0){
+            try{info.icon=ImageList_GetIcon(large,info.index,1);}
+            finally{Marshal.Release(large);}
+        }
+        if(info.icon==0)info.icon=ImageList_GetIcon(systemList,info.index,1);
+        if(info.icon==0)return null;
+        BitmapSource bitmap;
+        try{
+            bitmap=Imaging.CreateBitmapSourceFromHIcon(info.icon,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
+            bitmap.Freeze();
+        }finally{Native.DestroyIcon(info.icon);}
+        lock(Pictures){
+            if(entry.Invalid)return null;
+            if(Pictures.TryGetValue(key,out var cached)&&cached.TryGetTarget(out var existing)){
+                entry.Bitmap=cached;return existing;
+            }
+            if(Pictures.Count>=512)Pictures.Remove(Pictures.Keys.First());
+            entry.Bitmap=Pictures[key]=new(bitmap);
+        }
+        return bitmap;
     }
 }

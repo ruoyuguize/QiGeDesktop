@@ -74,6 +74,77 @@ internal static class UI {
         b.MouseEnter+=(_,_)=>b.Background=B("#38FFFFFF");b.MouseLeave+=(_,_)=>b.Background=B("#0AFFFFFF");
         System.Windows.Automation.AutomationProperties.SetName(b,tip);return b;
     }
+    // Scope the scrollbar to tile content. The full thumb stays easy to grab
+    // while only its central stroke changes width on hover and drag.
+    internal static readonly ControlTemplate TileScrollTemplate=(ControlTemplate)XamlReader.Parse("""
+      <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="ScrollViewer">
+        <Grid Background="Transparent" SnapsToDevicePixels="True">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+          <ScrollContentPresenter x:Name="PART_ScrollContentPresenter"
+              Margin="{TemplateBinding Padding}" Content="{TemplateBinding Content}"
+              CanContentScroll="{TemplateBinding CanContentScroll}"/>
+          <ScrollBar x:Name="PART_VerticalScrollBar" Grid.Column="1" Width="12" MinWidth="0" MinHeight="0"
+              OverridesDefaultStyle="True" Margin="0,3,2,22"
+              Orientation="Vertical" Focusable="False" Background="Transparent"
+              Foreground="{TemplateBinding Foreground}" AutomationProperties.Name="格子滚动条"
+              Minimum="0" Maximum="{TemplateBinding ScrollableHeight}"
+              ViewportSize="{TemplateBinding ViewportHeight}" Value="{TemplateBinding VerticalOffset}"
+              Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}">
+            <ScrollBar.Template>
+              <ControlTemplate TargetType="ScrollBar">
+                <ControlTemplate.Resources>
+                  <ControlTemplate x:Key="PageArea" TargetType="RepeatButton">
+                    <Border Background="Transparent"/>
+                  </ControlTemplate>
+                </ControlTemplate.Resources>
+                <Grid x:Name="Rail" Background="Transparent">
+                  <Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True">
+                    <Track.DecreaseRepeatButton>
+                      <RepeatButton Focusable="False" Template="{StaticResource PageArea}"
+                                    Command="{x:Static ScrollBar.PageUpCommand}" CommandTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"/>
+                    </Track.DecreaseRepeatButton>
+                    <Track.Thumb>
+                      <Thumb Focusable="False" Foreground="{TemplateBinding Foreground}">
+                        <Thumb.Template>
+                          <ControlTemplate TargetType="Thumb">
+                            <Grid Background="Transparent">
+                              <Border x:Name="Grip" Width="4" CornerRadius="3" HorizontalAlignment="Center"
+                                      Background="{TemplateBinding Foreground}" Opacity="0.38">
+                                <Border.Effect>
+                                  <DropShadowEffect BlurRadius="2" ShadowDepth="0" Opacity="0.42"/>
+                                </Border.Effect>
+                              </Border>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                              <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Grip" Property="Width" Value="6"/>
+                                <Setter TargetName="Grip" Property="Opacity" Value="0.68"/>
+                              </Trigger>
+                              <Trigger Property="IsDragging" Value="True">
+                                <Setter TargetName="Grip" Property="Width" Value="6"/>
+                                <Setter TargetName="Grip" Property="Opacity" Value="0.86"/>
+                              </Trigger>
+                            </ControlTemplate.Triggers>
+                          </ControlTemplate>
+                        </Thumb.Template>
+                      </Thumb>
+                    </Track.Thumb>
+                    <Track.IncreaseRepeatButton>
+                      <RepeatButton Focusable="False" Template="{StaticResource PageArea}"
+                                    Command="{x:Static ScrollBar.PageDownCommand}" CommandTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"/>
+                    </Track.IncreaseRepeatButton>
+                  </Track>
+                </Grid>
+              </ControlTemplate>
+            </ScrollBar.Template>
+          </ScrollBar>
+        </Grid>
+      </ControlTemplate>
+    """);
     static readonly ControlTemplate RangeTemplate=(ControlTemplate)XamlReader.Parse("""
       <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Slider">

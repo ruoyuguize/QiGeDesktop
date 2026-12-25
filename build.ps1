@@ -1,4 +1,4 @@
-﻿param([string]$Sdk, [switch]$CompileOnly, [switch]$SkipRuntime, [switch]$Zip, [switch]$Stage)
+﻿param([string]$Sdk, [switch]$CompileOnly, [switch]$SkipRuntime, [switch]$Zip, [switch]$Stage, [switch]$Installer, [switch]$FullRuntime)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 if (!$Sdk) {
@@ -15,16 +15,32 @@ $env:DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE='1'
 $env:NUGET_PACKAGES=Join-Path $env:DOTNET_CLI_HOME 'packages'
 $exe=Join-Path $Sdk 'dotnet.exe'
 $dest=Join-Path $PSScriptRoot '栖格桌面'
-if($Stage){$dest=Join-Path $env:DOTNET_CLI_HOME 'stage\栖格桌面'}
+if($FullRuntime -and $Installer){throw '安装版使用系统 .NET Framework，请移除 -FullRuntime。'}
+if(!$FullRuntime){$dest=Join-Path $env:DOTNET_CLI_HOME 'compact\栖格桌面'}
+elseif($Stage){$dest=Join-Path $env:DOTNET_CLI_HOME 'stage\栖格桌面'}
+$target="-p:Compact=$(!$FullRuntime)"
 if($CompileOnly){
-  & $exe build src/QiGe.csproj -c Release --nologo
+  & $exe build src/QiGe.csproj -c Release --nologo $target
   if ($LASTEXITCODE) {throw 'compile failed'}
   return
 }
-& $exe publish src/QiGe.csproj -c Release --nologo -o $dest -p:DebugType=None -p:DebugSymbols=false
+& $exe publish src/QiGe.csproj -c Release --nologo -o $dest $target -p:DebugType=None -p:DebugSymbols=false
 if ($LASTEXITCODE) {throw 'publish failed'}
 Copy-Item -LiteralPath "$dest\栖格桌面.exe" -Destination "$dest\壁纸交互测试.exe" -Force
-if (!$SkipRuntime) {
+if (!$FullRuntime) {
+  Copy-Item -LiteralPath "$dest\栖格桌面.exe.config" -Destination "$dest\壁纸交互测试.exe.config" -Force
+  $notices=Get-Content -Raw -LiteralPath 'installer\dependencies.txt'
+  $assets=Get-Content -LiteralPath 'src\obj\project.assets.json' -Raw|ConvertFrom-Json -AsHashtable
+  $seen=@{}
+  foreach($lib in $assets.libraries.Values){
+    $file=Join-Path $env:NUGET_PACKAGES "$($lib.path)\THIRD-PARTY-NOTICES.TXT"
+    if(Test-Path -LiteralPath $file){
+      $hash=(Get-FileHash -LiteralPath $file).Hash
+      if(!$seen[$hash]){$notices+=[Environment]::NewLine+(Get-Content -LiteralPath $file -Raw);$seen[$hash]=$true}
+    }
+  }
+  [IO.File]::WriteAllText("$dest\ThirdPartyNotices.txt",$notices)
+} elseif (!$SkipRuntime) {
   $runtime=Join-Path $dest 'runtime'
   foreach($rel in @('host\fxr','shared\Microsoft.NETCore.App','shared\Microsoft.WindowsDesktop.App')) {
       $v=Get-ChildItem -LiteralPath (Join-Path $Sdk $rel) -Directory | Where-Object {$_.Name -match '^10\.0\.\d+$'} | Sort-Object {[version]$_.Name} -Descending | Select-Object -First 1
@@ -39,10 +55,13 @@ if (!$SkipRuntime) {
 if(Test-Path -LiteralPath 'wallpaper') {Copy-Item -LiteralPath 'wallpaper' -Destination $dest -Force -Recurse}
 Copy-Item -LiteralPath 'docs\USAGE.md' -Destination (Join-Path $dest '使用说明.txt') -Force
 if($Zip) {
-    $file=Join-Path $PSScriptRoot '栖格桌面-0.4.0-win-x64.zip'
+    $version=([xml](Get-Content -LiteralPath 'src\QiGe.csproj' -Raw)).Project.PropertyGroup.Version
+    $suffix=if($FullRuntime){'-dotnet10'}else{''}
+    $file=Join-Path $PSScriptRoot "栖格桌面-$version-win-x64$suffix.zip"
     $temp=Join-Path $env:DOTNET_CLI_HOME ([guid]::NewGuid().ToString('n')+'.zip')
     [System.IO.Compression.ZipFile]::CreateFromDirectory($dest,$temp,[IO.Compression.CompressionLevel]::Optimal,$true)
     Move-Item -LiteralPath $temp -Destination $file -Force
     Get-FileHash -LiteralPath $file
 }
+if($Installer){ & "$PSScriptRoot\installer\compile.ps1" }
 Write-Output $dest

@@ -104,7 +104,7 @@ internal sealed class Lab : Window {
         var p=root.TransformToDescendant(Scene).Transform(local);
         if(msg==0x0201||msg==0x0203){
             if(p.X<0||p.Y<0||p.X>=Scene.ActualWidth||p.Y>=Scene.ActualHeight)return 0;
-            var now=Environment.TickCount64;
+            var now=Platform.GetTickCount64();
             var delta=lastPoint-p;
             bool pair=msg==0x0203||(now-lastPress<=Forms.SystemInformation.DoubleClickTime&&
                 Math.Abs(delta.X)<=Forms.SystemInformation.DoubleClickSize.Width/2.0&&
@@ -148,7 +148,7 @@ internal sealed class Lab : Window {
     internal void Moved(Point p){
         if(origin is not Point start)return;
         if((p-start).Length>5)dragging=true;
-        if(moving&&dragging)Scene.Spot=new(Math.Clamp(p.X/Scene.ActualWidth,.055,.945),Math.Clamp(p.Y/Scene.ActualHeight,.12,.88));
+        if(moving&&dragging)Scene.Spot=new(Platform.Clamp(p.X/Scene.ActualWidth,.055,.945),Platform.Clamp(p.Y/Scene.ActualHeight,.12,.88));
         Scene.Last=p;Scene.InvalidateVisual();
     }
     internal void Released(Point p){
@@ -193,7 +193,7 @@ internal sealed class Lab : Window {
     // Checks the client-message path separately from hit testing. Always address our own HWND.
     internal int Measure(IEnumerable<Native.Pt> samples)=>MeasureInput(()=>{
         var mine=Native.Handle(this);
-        if(mine==0||Native.GetWindowThreadProcessId(mine,out var pid)==0||pid!=Environment.ProcessId)return 0;
+        if(mine==0||Native.GetWindowThreadProcessId(mine,out var pid)==0||pid!=Platform.GetCurrentProcessId())return 0;
         int passed=0;
         foreach(var pt in samples){
             var p=pt;

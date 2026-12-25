@@ -38,14 +38,14 @@ internal static class DesktopSnapshot {
     }
     static string ItemPath(DesktopView.IShellItem? item,nint pidl,string[] roots){
         string? parsing=Name(item,pidl,AbsoluteParsing);
-        if(parsing!=null&&parsing.StartsWith("shell:",StringComparison.OrdinalIgnoreCase))parsing=parsing[6..];
-        if(parsing!=null&&parsing.StartsWith("::",StringComparison.Ordinal)&&Guid.TryParse(parsing.AsSpan(2),out var id))
+        if(parsing!=null&&parsing.StartsWith("shell:",StringComparison.OrdinalIgnoreCase))parsing=parsing.Substring(6);
+        if(parsing!=null&&parsing.StartsWith("::",StringComparison.Ordinal)&&Guid.TryParse(parsing.Substring(2),out var id))
             return "::"+id.ToString("B").ToUpperInvariant();
         // Preserve the actual .lnk path, independent of extension visibility.
         // Do not resolve the link target or use localized labels as identities.
         string? path=Name(item,pidl,FileSystemPath)??parsing;
-        if(!string.IsNullOrWhiteSpace(path)&&Path.IsPathFullyQualified(path)){
-            path=Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        if(path!=null&&!string.IsNullOrWhiteSpace(path)&&Platform.Absolute(path)){
+            path=Platform.TrimEnd(Path.GetFullPath(path));
             string? parent=Path.GetDirectoryName(path);
             if(parent!=null&&roots.Any(root=>Profile.Eq(root,parent)))return path;
         }
@@ -62,7 +62,7 @@ internal static class DesktopSnapshot {
             var path=ItemPath(item,pidl,roots);
             string? label=Name(item,pidl,NormalDisplay);
             if(string.IsNullOrWhiteSpace(label))label=Files.Title(path);
-            return new DesktopGlyph(path,label,checked(x+pt.X),checked(y+pt.Y));
+            return new DesktopGlyph(path,label!,checked(x+pt.X),checked(y+pt.Y));
         }finally{
             Marshal.FreeCoTaskMem(pidl);
             if(item!=null)Marshal.ReleaseComObject(item);
@@ -74,7 +74,7 @@ internal static class DesktopSnapshot {
                 var origin=Origin();
                 view.ItemCount(AllView,out int count);
                 if(count<0)throw new InvalidOperationException("桌面项目数量异常。");
-                var roots=Files.Roots().Select(Path.TrimEndingDirectorySeparator).ToArray();
+                var roots=Files.Roots().Select(Platform.TrimEnd).ToArray();
                 var glyphs=new DesktopGlyph[count];
                 var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 for(int i=0;i<count;i++){

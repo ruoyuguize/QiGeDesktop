@@ -11,6 +11,8 @@ internal sealed class Program {
                 File.AppendAllText(args.Last(),Environment.NewLine+Native.TileStatus()+Environment.NewLine);
                 return 0;
             }
+            // Small, mostly static transparent windows don't require a per-process GPU scene.
+            RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             if(args.Contains("--verify"))return Checks.Start(app,args.Last());
             app.DispatcherUnhandledException+=(_,e)=>{Store.Log(e.Exception);e.Handled=true;Warn("遇到异常，已保存诊断信息，将退出并恢复桌面。\n"+e.Exception.Message);app.Shutdown(2);};
@@ -72,7 +74,7 @@ internal sealed class IconLease:IDisposable {
         guard?.Dispose();ready?.Dispose();
         key=Guid.NewGuid().ToString("N");
         ready=new EventWaitHandle(false,EventResetMode.ManualReset,@"Local\QiGeReady"+key);
-        guard=Process.Start(new ProcessStartInfo(Native.Exe,"--guard "+Environment.ProcessId+" "+key){UseShellExecute=false});
+        guard=Process.Start(new ProcessStartInfo(Native.Exe,"--guard "+Platform.GetCurrentProcessId()+" "+key){UseShellExecute=false});
     }
     internal void Acquire(){
         if(Owned)return;
@@ -151,7 +153,7 @@ internal sealed partial class Manager: IDisposable {
         var param=new HwndSourceParameters("QiGe 控制"){ParentWindow=new IntPtr(-3),Width=0,Height=0,WindowStyle=0};
         channel=new HwndSource(param);
         channel.AddHook((nint h,int msg,nint w,nint l,ref bool handled)=>{
-            if(msg==0x312&&w==87){Toggle();handled=true;}return 0;
+            if(msg==0x312&&w==87){Toggle();handled=true;}return IntPtr.Zero;
         });
         RegisterKey();
         if(!Preview)Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=DisplayChange;
@@ -216,7 +218,7 @@ internal sealed partial class Manager: IDisposable {
         if(Paused||Preview)return;
         var dirs=Config.Tiles.Where(t=>t.Mapped).Select(t=>t.Folder).Concat(Files.Roots())
             .Concat(Config.Tiles.Where(t=>!t.Mapped).SelectMany(t=>t.Paths)
-                .Where(Path.IsPathFullyQualified).Select(p=>Path.GetDirectoryName(p)??"").Distinct(StringComparer.OrdinalIgnoreCase).Take(128))
+                .Where(Platform.Absolute).Select(p=>Path.GetDirectoryName(p)??"").Distinct(StringComparer.OrdinalIgnoreCase).Take(128))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach(var w in watchers.Where(w=>!dirs.Contains(w.Path)).ToArray()){w.Dispose();watchers.Remove(w);}
         foreach(var path in dirs){
@@ -279,13 +281,15 @@ internal sealed partial class Manager: IDisposable {
         folderChanges.Clear();
         SyncVirtual();Settings?.RefreshCounts();
     }
+    readonly HashSet<nint> handles=new();
     void Layer(){
         if(host==0||Hidden||Paused)return;
         LayerIcons();
-        var handles=Windows.Select(w=>w.Hwnd).ToHashSet();
+        handles.Clear();
+        foreach(var win in Windows)if(win.Hwnd!=0)handles.Add(win.Hwnd);
         foreach(var w in Windows){
             if(w.IsBusy)continue;
-            if(!w.IsVisible){w.Show();w.Place();}
+            if(!w.IsVisible){w.Show();w.Place();handles.Add(w.Hwnd);}
             if(Native.IsIconic(w.Hwnd))Native.ShowWindow(w.Hwnd,4);
             Native.FloatAbove(w.Hwnd,iconTop!=0?iconTop:host,handles);
         }
@@ -294,6 +298,7 @@ internal sealed partial class Manager: IDisposable {
         if(exit?.WaitOne(0)==true){Quit();return;}
         if(wake?.WaitOne(0)==true)ShowSettings();
         if(++pollCount%4==0){
+            ReleaseParked();
             CheckIcons();
             bool conflict=Native.Tencent;
             if(conflict&&!Conflict&&!Paused)Pause();
@@ -340,13 +345,20 @@ internal sealed partial class Manager: IDisposable {
     void Commit(){Changed();Rebuild();Settings?.Reload();}
     internal void Create(bool mapped){
         if(mapped){
+#if NETFRAMEWORK
+            using var dialog=new Forms.FolderBrowserDialog{Description="选择只读映射目录",ShowNewFolderButton=false};
+            if(dialog.ShowDialog()!=Forms.DialogResult.OK)return;
+            var d=dialog.SelectedPath;
+#else
             var dialog=new Microsoft.Win32.OpenFolderDialog{Title="选择只读映射目录"};
             if(dialog.ShowDialog()!=true)return;
-            var d=dialog.FolderName;Config.NewGroup(new DirectoryInfo(d).Name,d);
+            var d=dialog.FolderName;
+#endif
+            Config.NewGroup(new DirectoryInfo(d).Name,d);
         } else{
             var title=InputName(Settings,"新建格子","","输入格子名称，之后可将文件拖入格子。");
             if(string.IsNullOrWhiteSpace(title))return;
-            Config.NewGroup(title);
+            Config.NewGroup(title!);
         }
         Commit();
     }
@@ -375,7 +387,7 @@ internal sealed partial class Manager: IDisposable {
         var counts=Config.Tiles.Select(t=>(tile:t,count:t.Paths.Count)).ToArray();
         int added=TileFiles.Link(Config,tile,paths,out error);
         if(added>0){
-            if(Complete)foreach(var path in tile.Paths.TakeLast(added))Park(path);
+            if(Complete)foreach(var path in tile.Paths.Skip(tile.Paths.Count-added))Park(path);
             ReferencesChanged(counts.Where(pair=>pair.tile.Paths.Count!=pair.count).Select(pair=>pair.tile),!Complete||tile.Paths.Count>500);
         }
         return added;

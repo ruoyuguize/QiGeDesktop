@@ -3,7 +3,7 @@ namespace QiGe;
 // A virtual tile owns references only. No filesystem transfer is permitted on drop.
 internal static class TileFiles {
     internal static string LegacyRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"栖格文件");
-    internal static bool Exists(string path)=>path.StartsWith("::{",StringComparison.Ordinal)&&Guid.TryParse(path[2..],out _)||Path.Exists(path);
+    internal static bool Exists(string path)=>path.StartsWith("::{",StringComparison.Ordinal)&&Guid.TryParse(path.Substring(2),out _)||File.Exists(path)||Directory.Exists(path);
     internal static string[] Visible(Tile t)=>t.Paths.Where(Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     internal static bool AtDesktop(string path,IEnumerable<string> roots)=>
         path.StartsWith("::")||roots.Any(root=>Profile.Eq(Path.GetDirectoryName(path)??"",root));
@@ -21,8 +21,8 @@ internal static class TileFiles {
         foreach(var raw in paths.Distinct(StringComparer.OrdinalIgnoreCase)){
             try{
                 bool shell=raw.StartsWith("::")&&Files.ShellNames.ContainsKey(raw);
-                if(!shell&&!Path.IsPathFullyQualified(raw))throw new IOException("需要完整文件路径。");
-                var path=shell?raw:Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw));
+                if(!shell&&!Platform.Absolute(raw))throw new IOException("需要完整文件路径。");
+                var path=shell?raw:Platform.TrimEnd(Path.GetFullPath(raw));
                 if(!Exists(path))throw new IOException("路径不可用。");
                 if(tile.Paths.Contains(path,StringComparer.OrdinalIgnoreCase))continue;
                 if(total>=500)throw new IOException("格子已满，请新建一个格子。");

@@ -124,8 +124,8 @@ internal sealed class Settings : Window {
         var title=Txt(target?.Title??"常用工具",15,"White",true);
         title.TextAlignment=TextAlignment.Center;title.TextWrapping=TextWrapping.NoWrap;title.TextTrimming=TextTrimming.CharacterEllipsis;
         var dots=Glyph("\uE712",14,"White");dots.HorizontalAlignment=HorizontalAlignment.Right;
-        var number=Txt("3",12,"White");
-        var bar=new Grid{Height=34};bar.Children.Add(number);bar.Children.Add(title.Gap(left:32,right:32));bar.Children.Add(dots);
+        var padlock=Glyph(target?.Locked==true?"\uE72E":"\uE785",15,"White");padlock.HorizontalAlignment=HorizontalAlignment.Left;
+        var bar=new Grid{Height=34};bar.Children.Add(padlock);bar.Children.Add(title.Gap(left:32,right:32));bar.Children.Add(dots);
         var mock=Row();
         foreach(var (glyph,col) in new[]{("\uE8A5","#8DCDFF"),("\uE8B7","#FFCE79"),("\uEB9F","#80E1CB")}){
             var icon=Box(Glyph(glyph,19,Ink),col,8,8);mock.Children.Add(icon.Gap(left:14,right:14));
@@ -153,7 +153,7 @@ internal sealed class Settings : Window {
             code.Text=color;
             sample.CornerRadius=new(RadiusValue());sample.Background=Tinted(color,alpha);
             sample.BorderBrush=alpha==0?Brushes.Transparent:B("#66FFFFFF");
-            title.Foreground=dots.Foreground=number.Foreground=B(OnColor(color,alpha));
+            title.Foreground=dots.Foreground=padlock.Foreground=B(OnColor(color,alpha));
             for(int j=0;j<swatches.Count;j++)swatches[j].Content=Profile.Eq(color,Tones[j])?Glyph("\uE73E",14,"White"):null;
         }
         void ApplyColor(string hex){C.Style(target,color:hex);m.Restyle();Paint();}
@@ -194,7 +194,7 @@ internal sealed class Settings : Window {
         ActionRow("先在测试窗口中检查","使用与真实桌面相同的格子窗口，检查点击计数、拖动和收起后的遮挡。",Btn("打开测试",()=>Native.Launch("--lab"),true));
         ToggleRow("鼠标移出后自动收起","锁定仅限制位置和大小。每个格子可在右键菜单内覆盖此设置。",C.AutoFold,on=>{C.AutoFold=on;Apply();});
         ActionRow("收起延时","拖放和打开菜单时暂停倒计时。",Choice(new[]{"300 毫秒","500 毫秒","800 毫秒","1.5 秒","3 秒"},Array.IndexOf(new[]{300,500,800,1500,3000},C.CloseMs),i=>{C.CloseMs=new[]{300,500,800,1500,3000}[i];Apply();}));
-        var delays=new[]{0,60,100,150,300,500,800,C.OpenMs}.Distinct().Order().ToArray();
+        var delays=new[]{0,60,100,150,300,500,800,C.OpenMs}.Distinct().OrderBy(x=>x).ToArray();
         ActionRow("悬停展开","从壁纸按住左键经过标题栏时不自动展开。",Choice(delays.Select(v=>v==0?"立即":v+" 毫秒").ToArray(),Array.IndexOf(delays,C.OpenMs),i=>{C.OpenMs=delays[i];m.Changed();}));
         var keys=new[]{"G","H","J","K","U","Y"};
         ActionRow("临时隐藏全部格子","再次按下快捷键恢复。"+(m.HotkeyOK?"当前快捷键可用。":"注册未生效，请改用其他组合。"),Choice(keys.Select(s=>"Ctrl + Alt + "+s).ToArray(),Array.IndexOf(keys,C.HotKey),i=>{C.HotKey=keys[i];m.RegisterKey();m.Changed();Reload();}));
@@ -245,15 +245,14 @@ internal sealed class Settings : Window {
     sealed record Result(string Path){public string Display=>Files.Title(Path)+"      "+Path;}
     internal static string[] SearchFiles(IEnumerable<string> source,bool disks,string q,CancellationToken token){
         var found=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach(var p in source)if(Files.Title(p).Contains(q,StringComparison.OrdinalIgnoreCase))found.Add(p);
+        foreach(var p in source)if(Files.Title(p).IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0)found.Add(p);
         if(disks){
-            var opt=new EnumerationOptions{RecurseSubdirectories=true,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.Hidden|FileAttributes.System|FileAttributes.ReparsePoint};
             foreach(var d in DriveInfo.GetDrives().Where(d=>d.DriveType==DriveType.Fixed&&d.IsReady)){
                 try{
-                    foreach(string path in Directory.EnumerateFileSystemEntries(d.RootDirectory.FullName,"*",opt)){
+                    foreach(string path in Platform.Entries(d.RootDirectory,true,token).Select(entry=>entry.FullName)){
                         token.ThrowIfCancellationRequested();
                         if(found.Count>=300)break;
-                        if(Path.GetFileName(path).Contains(q,StringComparison.OrdinalIgnoreCase))found.Add(path);
+                        if(Path.GetFileName(path).IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0)found.Add(path);
                     }
                 }catch(IOException){}catch(UnauthorizedAccessException){}
             }
@@ -277,6 +276,6 @@ internal sealed class Settings : Window {
         ActionRow("还原系统图标","关闭重复图标隐藏，保留文件分组。",Btn("恢复",()=>{m.GroupIcons(false);}));
         ActionRow("本地配置文件","布局与恢复信息仅保存在本机。",Btn("打开目录",()=>{Directory.CreateDirectory(Store.Dir);Native.Open(Store.Dir);}));
         if(Directory.Exists(TileFiles.LegacyRoot))ActionRow("旧版格子文件","0.2 版收纳的文件保留在原位置。",Btn("打开目录",()=>Native.Open(TileFiles.LegacyRoot)));
-        Add(Txt("栖格桌面 0.4.0    Windows x64\n实验版本，尚未通过 Wallpaper Engine 实机验收。",13,Muted));
+        Add(Txt("栖格桌面 0.4.2    Windows x64\n实验版本，尚未通过 Wallpaper Engine 实机验收。",13,Muted));
     }
 }
