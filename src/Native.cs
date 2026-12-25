@@ -1,0 +1,232 @@
+using Microsoft.Win32;
+namespace QiGe;
+
+internal static class Native {
+    [StructLayout(LayoutKind.Sequential)] internal struct Pt {public int X,Y; public Pt(int x,int y){X=x;Y=y;}}
+    [StructLayout(LayoutKind.Sequential)] internal struct RectI {
+        public int L,T,R,B;
+        public readonly int W=>R-L;
+        public readonly int H=>B-T;
+        public readonly bool Contains(Pt p)=>p.X>=L&&p.X<R&&p.Y>=T&&p.Y<B;
+    }
+    [DllImport("user32.dll")] internal static extern bool GetWindowRect(nint hwnd, out RectI rect);
+    [DllImport("user32.dll")] internal static extern nint WindowFromPoint(Pt pt);
+    [DllImport("user32.dll")] internal static extern bool GetCursorPos(out Pt pt);
+    [DllImport("user32.dll")] internal static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] internal static extern bool IsIconic(nint hwnd);
+    [DllImport("user32.dll")] internal static extern bool ShowWindow(nint hwnd,int command);
+    [DllImport("user32.dll")] internal static extern nint GetAncestor(nint hwnd,uint type);
+    [DllImport("user32.dll")] internal static extern nint GetWindow(nint hwnd,uint rel);
+    [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint hwnd,out uint pid);
+    [DllImport("user32.dll")] internal static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int w,int h,uint flags);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] internal static extern nint FindWindowEx(nint parent,nint child,string? name,string? title);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(nint hwnd,StringBuilder s,int n);
+    [DllImport("user32.dll")] internal static extern bool RegisterHotKey(nint hwnd,int id,uint mod,uint vk);
+    [DllImport("user32.dll")] internal static extern bool UnregisterHotKey(nint hwnd,int id);
+    [DllImport("user32.dll")] internal static extern uint GetDpiForWindow(nint hwnd);
+    [DllImport("user32.dll")] internal static extern nint GetShellWindow();
+    [DllImport("user32.dll")] internal static extern nint SetCapture(nint hwnd);
+    [DllImport("user32.dll")] internal static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] internal static extern nint SendMessage(nint hwnd,uint msg,nint wp,nint lp);
+    [DllImport("user32.dll")] internal static extern bool ScreenToClient(nint hwnd,ref Pt pt);
+    [DllImport("user32.dll")] internal static extern bool DestroyIcon(nint icon);
+    [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(nint hwnd);
+    internal static nint Handle(Window w)=>new WindowInteropHelper(w).Handle;
+    internal static string TileStatus(){
+        if(!File.Exists(Store.Config))return "No saved layout";
+        var expected=Store.Read(Store.Config).Tiles;
+        var found=new HashSet<nint>();int visible=0,placed=0;
+        var positions=new List<string>();
+        foreach(var tile in expected){
+            nint w=0;
+            while((w=FindWindowEx(0,w,null,"栖格 • "+tile.Title))!=0){
+                if(found.Contains(w))continue;
+                GetWindowThreadProcessId(w,out var pid);
+                try{
+                    using var owner=Process.GetProcessById((int)pid);
+                    if(!Profile.Eq(owner.MainModule?.FileName??"",Exe))continue;
+                }catch(Exception){continue;}
+                found.Add(w);
+                if(IsWindowVisible(w)&&!IsIconic(w)){
+                    visible++;
+                    if(GetWindowRect(w,out var r)&&r.W>0&&r.H>0&&Forms.Screen.AllScreens.Any(s=>
+                            s.WorkingArea.IntersectsWith(new System.Drawing.Rectangle(r.L,r.T,r.W,r.H)))){
+                            placed++;
+                            var area=Forms.Screen.FromHandle(w).WorkingArea;
+                            var scale=GetDpiForWindow(w)/96d;
+                            positions.Add($"({Math.Round((r.L-area.Left)/scale)},{Math.Round((r.T-area.Top)/scale)})");
+                        }
+                }
+                break;
+            }
+        }
+        return $"Tiles = {expected.Count} Visible = {visible} OnScreen = {placed}\nPositions = {string.Join(" ",positions)}";
+    }
+    internal static string ClassName(nint hwnd) {var s=new StringBuilder(128);GetClassName(hwnd,s,128);return s.ToString();}
+    internal static nint DesktopHost(){
+        nint prog=GetShellWindow();
+        if(prog!=0 && FindWindowEx(prog,0,"SHELLDLL_DefView",null)!=0 && IsWindowVisible(prog)) return prog;
+        nint worker=0;
+        while((worker=FindWindowEx(0,worker,"WorkerW",null))!=0)
+            if(IsWindowVisible(worker)&&FindWindowEx(worker,0,"SHELLDLL_DefView",null)!=0) return worker;
+        return 0;
+    }
+    internal static void FloatAbove(nint hwnd,nint host,HashSet<nint> ours){
+        if(host==0 || hwnd==0) return;
+        var prior=GetWindow(host,3); // GW_HWNDPREV
+        for(int i=0;prior!=0&&ours.Contains(prior)&&i<128;i++){
+            if(prior==hwnd) return;
+            prior=GetWindow(prior,3);
+        }
+        SetWindowPos(hwnd,prior,0,0,0,0,0x0013); // NOSIZE | NOMOVE | NOACTIVATE
+    }
+    internal static bool Running(string name){
+        var procs=Process.GetProcessesByName(name);
+        try {return procs.Any(p=>p.SessionId==Session);}
+        finally {foreach(var p in procs)p.Dispose();}
+    }
+    static readonly int Session=Process.GetCurrentProcess().SessionId;
+    internal static bool Tencent=>Running("DesktopMgr64")||Running("DesktopMgr");
+    internal static bool Wallpaper=>Running("wallpaper32")||Running("wallpaper64");
+    internal static string Exe=>Environment.ProcessPath!;
+    internal static void Launch(string args)=>Process.Start(new ProcessStartInfo(Exe,args){ UseShellExecute=false });
+    internal static void Open(string path){
+        try {
+            if(path.StartsWith("::{")&&path.EndsWith('}')&&Guid.TryParse(path[2..],out _)){
+                Process.Start(new ProcessStartInfo("explorer.exe","shell:"+path){UseShellExecute=false});return;
+            }
+            Process.Start(new ProcessStartInfo(path){UseShellExecute=true});
+        }
+        catch(Exception ex){ Warn("无法打开项目，请检查路径或关联程序。\n"+ex.Message); }
+    }
+    internal static void Reveal(string path){
+        try {Process.Start(new ProcessStartInfo("explorer.exe","/select,\""+path+"\""){UseShellExecute=false});}
+        catch(Exception ex){Warn(ex.Message);}
+    }
+    const string RunKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string MenuRoot=@"Software\Classes\DesktopBackground\shell\QiGe.Desktop.Settings";
+    const string QuitRoot=@"Software\Classes\DesktopBackground\shell\QiGe.Desktop.Quit";
+    const string StartupName="QiGe.Desktop";
+    internal static string StartupCmd=>"\""+Exe+"\" --startup";
+    internal static string MenuCmd=>"\""+Exe+"\" --settings";
+    internal static string QuitCmd=>"\""+Exe+"\" --quit";
+    internal static bool IsStartup=>Has(RunKey,StartupName,StartupCmd);
+    internal static bool HasMenu=>Has(MenuRoot+@"\command","",MenuCmd)&&Has(QuitRoot+@"\command","",QuitCmd);
+    static bool Has(string key,string name,string val){
+        using var k=Registry.CurrentUser.OpenSubKey(key);
+        return string.Equals(k?.GetValue(name) as string,val,StringComparison.OrdinalIgnoreCase);
+    }
+    internal static void Startup(bool on){
+        using var k=Registry.CurrentUser.CreateSubKey(RunKey);
+        if(on) k.SetValue(StartupName,StartupCmd);
+        else if(IsStartup)k.DeleteValue(StartupName,false);
+    }
+    internal static void Menu(bool on){
+        MenuItem(MenuRoot,"栖格桌面设置中心",MenuCmd,on);
+        MenuItem(QuitRoot,"退出栖格桌面",QuitCmd,on);
+    }
+    static void MenuItem(string root,string title,string cmd,bool on){
+        if(on) {
+            using var k=Registry.CurrentUser.CreateSubKey(root);
+            k.SetValue("",title);
+            k.SetValue("Icon","\""+Exe+"\",0");
+            using var command=k.CreateSubKey("command");
+            command.SetValue("",cmd);
+        } else if(Has(root+@"\command","",cmd)) {
+            using(var command=Registry.CurrentUser.OpenSubKey(root+@"\command",true))command?.DeleteValue("",false);
+            using(var k=Registry.CurrentUser.OpenSubKey(root,true)){
+                k?.DeleteSubKey("command",false);
+                k?.DeleteValue("",false); k?.DeleteValue("Icon",false);
+            }
+            Registry.CurrentUser.DeleteSubKey(root,false);
+        }
+    }
+}
+
+// Only the desktop folder view is queried. No Explorer process writes or synthetic input.
+internal static class DesktopView {
+    const uint NoIcons=0x1000;
+    [ComImport,Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellWindows {
+        void Types();void Info();void Names();void Invoke(); // IDispatch
+        void Count();void Item();void Enum();void Register();void RegisterPending();void Revoke();void OnNavigate();void OnActivated();
+        [PreserveSig] int FindWindowSW([In,MarshalAs(UnmanagedType.Struct)]ref object loc,
+            [In,MarshalAs(UnmanagedType.Struct)]ref object root,int cls,out int hwnd,int opt,
+            [MarshalAs(UnmanagedType.IDispatch)]out object disp);
+    }
+    [ComImport,Guid("6D5140C1-7436-11CE-8034-00AA006009FA"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IServiceProvider {
+        void QueryService(ref Guid sid,ref Guid iid,[MarshalAs(UnmanagedType.Interface)] out IShellBrowser browser);
+    }
+    [ComImport,Guid("000214E2-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellBrowser {
+        void GetWindow();void Help();void InsertMenus();void SetMenu();void RemoveMenus();void Status();
+        void Modeless();void Translate();void Browse();void GetStream();void GetControl();void SendControl();
+        void QueryActiveShellView([MarshalAs(UnmanagedType.IUnknown)] out object view);
+    }
+    [ComImport,Guid("1AF3A467-214F-4298-908E-06B03E0B39F9"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IFolderView2 {
+        void GetMode();void SetMode();void GetFolder();
+        [PreserveSig] int Item(int index,out nint pidl);
+        void ItemCount(uint flags,out int count);void Items();
+        void Marked();void Focused();
+        [PreserveSig] int GetItemPosition(nint pidl,out Native.Pt position);
+        void Spacing();void DefaultSpacing();void AutoArrange();void Select();void SelectPos();
+        void SetGroup();void GetGroup();void SetProp();void GetProp();void Tile();void Extended();void SetText();
+        void SetCurrentFolderFlags(uint mask,uint flags);
+        void GetCurrentFolderFlags(out uint flags);
+        void SortCount();void SetSort();void GetSort();
+        [PreserveSig] int GetItem(int index,ref Guid iid,[MarshalAs(UnmanagedType.Interface)]out IShellItem? item);
+        void VisibleItem();void SelectedItem();
+        void Selection();void SelectionState();void InvokeVerb();void SetModeAndSize();
+        void GetViewModeAndIconSize(out int mode,out int pixels);
+    }
+    [ComImport,Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IShellItem {
+        void BindToHandler();void GetParent();
+        [PreserveSig] int GetDisplayName(uint form,out nint name);
+    }
+    internal static T WithView<T>(Func<IFolderView2,T> use){
+        var server=Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39"),true)!;
+        var windows=(IShellWindows)Activator.CreateInstance(server)!;
+        object? disp=null,view=null;
+        IShellBrowser? browser=null;
+        try{
+            object zero=0,empty=null!;
+            var hr=windows.FindWindowSW(ref zero,ref empty,8,out var hwnd,1,out disp);
+            if(hr!=0||disp==null||hwnd==0)throw new InvalidOperationException("找不到系统桌面，请先确认资源管理器运行正常。");
+            var serviceId=new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837");
+            var iid=typeof(IShellBrowser).GUID;
+            ((IServiceProvider)disp).QueryService(ref serviceId,ref iid,out browser);
+            browser.QueryActiveShellView(out view);
+            return use((IFolderView2)view);
+        }finally{
+            // Release only these acquisitions. Interface casts share their RCW.
+            if(view!=null)Marshal.ReleaseComObject(view);
+            if(browser!=null)Marshal.ReleaseComObject(browser);
+            if(disp!=null)Marshal.ReleaseComObject(disp);
+            Marshal.ReleaseComObject(windows);
+        }
+    }
+    internal static int IconPixels(){
+        try {
+            int size=WithView(v=>{v.GetViewModeAndIconSize(out _,out var px);return px;});
+            if(size>=16&&size<=256)return size;
+        }catch(COMException){}catch(InvalidOperationException){}catch(InvalidCastException){}
+        return 48;
+    }
+    internal static void HideAfterRecording(Action record)=>WithView(fv=>{
+        fv.GetCurrentFolderFlags(out var flags);
+        if((flags&NoIcons)!=0)throw new InvalidOperationException("系统图标已隐藏，保留原有的显示状态。");
+        record();
+        fv.SetCurrentFolderFlags(NoIcons,NoIcons);
+        fv.GetCurrentFolderFlags(out flags);
+        if((flags&NoIcons)==0)throw new InvalidOperationException("系统拒绝了隐藏操作。");
+        return true;
+    });
+    internal static bool Hidden(bool? set=null)=>WithView(fv=>{
+        if(set.HasValue)fv.SetCurrentFolderFlags(NoIcons,set.Value?NoIcons:0);
+        fv.GetCurrentFolderFlags(out var flags);
+        return (flags&NoIcons)!=0;
+    });
+}

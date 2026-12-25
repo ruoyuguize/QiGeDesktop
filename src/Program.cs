@@ -1,0 +1,429 @@
+namespace QiGe;
+internal sealed class Program {
+    [STAThread]
+    public static int Main(string[] args){
+        try{
+            if(args.Length>0&&args[0]=="--guard")return IconLease.Guard(args);
+            if(args.Contains("--probe-readonly")) {
+                var icons=DesktopSnapshot.Read();
+                var missing=Files.Desktop(false).Except(icons.Select(i=>i.Path),StringComparer.OrdinalIgnoreCase).Count();
+                File.WriteAllText(args.Last(),"DesktopHost = "+(Native.DesktopHost()!=0)+"\nFWF_NOICONS = "+DesktopView.Hidden()+"\nTencent = "+Native.Tencent+"\nScreens = "+Forms.Screen.AllScreens.Length+"\nIconPixels = "+DesktopView.IconPixels()+"\nMenu = "+Native.HasMenu+"\nWallpaper = "+Native.Wallpaper+"\nShell = "+icons.Length+" Missing = "+missing+"\nCoordinates = "+string.Join(", ",icons.Take(6).Select(i=>$"({i.X},{i.Y})")));
+                File.AppendAllText(args.Last(),Environment.NewLine+Native.TileStatus()+Environment.NewLine);
+                return 0;
+            }
+            var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+            if(args.Contains("--verify"))return Checks.Start(app,args.Last());
+            app.DispatcherUnhandledException+=(_,e)=>{Store.Log(e.Exception);e.Handled=true;Warn("遇到异常，已保存诊断信息，将退出并恢复桌面。\n"+e.Exception.Message);app.Shutdown(2);};
+            if(args.Contains("--lab")||Path.GetFileNameWithoutExtension(Native.Exe)=="壁纸交互测试"){
+                var lab=new Lab();lab.Closed+=(_,_)=>app.Shutdown();lab.Show();
+                return app.Run();
+            }
+            using var mutex=new Mutex(true,@"Local\QiGe.Desktop.V1",out var first);
+            if(args.Contains("--check-virtual")){
+                if(!first||Native.Tencent||File.Exists(Store.Recovery)||DesktopView.Hidden())return 4;
+                using var check=new Manager(null,true);
+                app.Startup+=async (_,_)=>{
+                    try{await check.CheckDesktop(args.Last());app.Shutdown(0);}
+                    catch(Exception e){File.AppendAllText(args.Last(),"\nFAIL "+e);app.Shutdown(3);}
+                };
+                return app.Run();
+            }
+            using var wake=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\QiGe.Desktop.OpenSettings");
+            using var exit=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\QiGe.Desktop.Quit");
+            if(args.Contains("--quit")){
+                if(!first)exit.Set();else Native.Menu(false);
+                return 0;
+            }
+            if(!first){if(!args.Contains("--startup"))wake.Set();return 0;}
+            if(args.Contains("--restore")){
+                if(!IconLease.Recover())Warn("自动恢复未成功，请右键桌面，选择“查看”中的“显示桌面图标”。");
+                return 0;
+            }
+            Store.Migrate();
+            using var manager=new Manager(wake,exit:exit);
+            app.Startup+=(_,_)=>manager.Start(args.Contains("--settings"));
+            app.SessionEnding+=(_,_)=>manager.SaveLayout();
+            app.Exit+=(_,_)=>manager.SaveLayout();
+            return app.Run();
+        } catch(Exception ex) {
+            Store.Log(ex);
+            if(args.Contains("--verify")||args.Contains("--probe-readonly")){
+                File.WriteAllText(args.Last()+".error.txt",ex.ToString());return 2;
+            }
+            if(!args.Contains("--guard"))Warn("无法继续运行。\n"+ex.Message);
+            return 1;
+        }
+    }
+}
+
+// An on-disk lease is only issued when icons were originally visible.
+// A new instance must restore a stale lease before it can acquire another one.
+internal sealed class IconLease:IDisposable {
+    string? token;
+    Process? guard;
+    string? key;
+    EventWaitHandle? ready;
+    internal bool Owned=>token!=null;
+    internal bool GuardReady=>guard is {HasExited:false}&&ready?.WaitOne(0)==true;
+    // A prepared guard waits on the parent without changing any shell state.
+    // Reuse it across repeated last-item removals and first-item drops.
+    internal void Prepare(){
+        if(guard is {HasExited:false})return;
+        guard?.Dispose();ready?.Dispose();
+        key=Guid.NewGuid().ToString("N");
+        ready=new EventWaitHandle(false,EventResetMode.ManualReset,@"Local\QiGeReady"+key);
+        guard=Process.Start(new ProcessStartInfo(Native.Exe,"--guard "+Environment.ProcessId+" "+key){UseShellExecute=false});
+    }
+    internal void Acquire(){
+        if(Owned)return;
+        if(!Recover())throw new IOException("上次桌面尚未恢复，已取消。");
+        Directory.CreateDirectory(Store.Dir);
+        Prepare();
+        if(guard==null||ready==null||!ready.WaitOne(2000)||guard.HasExited||key==null)throw new IOException("保护进程未就绪，未隐藏图标。");
+        try{DesktopView.HideAfterRecording(()=>{File.WriteAllText(Store.Recovery,key);token=key;});}
+        catch{Release();throw;}
+    }
+    internal bool Release(){
+        if(!Owned)return true;
+        if(!Recover(token))return false;
+        token=null;return true;
+    }
+    internal static bool Recover(string? value=null)=>RestoreMarker(value,DesktopView.Hidden);
+    internal static bool RestoreMarker(string? value,Func<bool?,bool> access){
+        if(!File.Exists(Store.Recovery))return true;
+        try{
+            string marker=File.ReadAllText(Store.Recovery);
+            if(!Guid.TryParseExact(marker,"N",out _))return false;
+            if(value!=null&&marker!=value)return true;
+            if(access(null)&&access(false))return false;
+            if(File.Exists(Store.Recovery)&&File.ReadAllText(Store.Recovery)==marker)File.Delete(Store.Recovery);
+            return true;
+        }catch(Exception ex){Store.Log(ex);return false;}
+    }
+    internal static int Guard(string[] a){
+        if(a.Length!=3||!Guid.TryParseExact(a[2],"N",out _))return 1;
+        using var parent=Process.GetProcessById(int.Parse(a[1]));
+        if(!Profile.Eq(parent.MainModule?.FileName??"",Native.Exe))return 1;
+        using(var ready=EventWaitHandle.OpenExisting(@"Local\QiGeReady"+a[2]))ready.Set();
+        parent.WaitForExit();
+        for(int n=0;n<20;n++){if(Recover(a[2]))return 0;Thread.Sleep(750);}
+        return 2;
+    }
+    public void Dispose(){Release();ready?.Dispose();guard?.Dispose();}
+}
+
+internal sealed partial class Manager: IDisposable {
+    internal Profile Config;
+    internal Settings? Settings;
+    internal readonly List<TileWindow> Windows=new();
+    internal bool Hidden{get;private set;}
+    internal bool Paused{get;private set;}
+    internal bool Complete=>lease.Owned;
+    internal bool HotkeyOK{get;private set;}
+    internal bool Conflict{get;private set;}
+    internal readonly bool Preview;
+    internal string Status=>"桌面整理"+(Conflict?"已暂停，检测到腾讯桌面整理":Paused?"已暂停":Complete?"已开启，原生图标暂时隐藏":Hidden?"已临时隐藏格子":"运行中，保留原生图标");
+    readonly IconLease lease=new();
+    readonly EventWaitHandle? wake,exit;
+    readonly List<FileSystemWatcher> watchers=new();
+    readonly DispatcherTimer poll,refresh,save;
+    internal int DesktopIconPixels {get;private set;}=48;
+    HwndSource? channel;
+    bool dirty,quitting;
+    nint host;
+    int pollCount;
+    internal Manager(EventWaitHandle? start,bool preview=false,EventWaitHandle? exit=null){
+        Preview=preview;wake=start;this.exit=exit;
+        Config=preview?Profile.New():Store.Load();
+        poll=Timer(750,Poll);
+        save=Timer(260,()=>Flush());
+        refresh=Timer(550,SyncFolder);
+    }
+    internal void Start(bool openSettings){
+        if(!Preview&&!IconLease.Recover()){Paused=true;Warn("上次桌面未恢复，请先在系统桌面上检查“显示桌面图标”。");}
+        Conflict=Native.Tencent;Paused|=Conflict;
+        if(!Preview){
+            try{if(TileFiles.AdoptLegacy(Config))Changed();}catch(Exception ex){Store.Log(ex);Warn("旧版存储未能完整读取，原件仍保留在 "+TileFiles.LegacyRoot);}
+            DesktopIconPixels=DesktopView.IconPixels();
+            try{Native.Menu(Config.DesktopMenu);}
+            catch(Exception e){Store.Log(e);Warn("登记桌面右键菜单失败，仍可右键格子或再次运行栖格进入设置。");}
+        }
+        var param=new HwndSourceParameters("QiGe 控制"){ParentWindow=new IntPtr(-3),Width=0,Height=0,WindowStyle=0};
+        channel=new HwndSource(param);
+        channel.AddHook((nint h,int msg,nint w,nint l,ref bool handled)=>{
+            if(msg==0x312&&w==87){Toggle();handled=true;}return 0;
+        });
+        RegisterKey();
+        if(!Preview)Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=DisplayChange;
+        Rebuild();poll.Start();
+        if(openSettings||Paused||Config.Tiles.Count==0)ShowSettings();
+    }
+    internal void RegisterKey(){
+        if(channel==null||Preview)return;
+        Native.UnregisterHotKey(channel.Handle,87);
+        HotkeyOK=Native.RegisterHotKey(channel.Handle,87,0x4003,Config.HotKey[0]);
+    }
+    void DisplayChange(object? sender,EventArgs e)=>Application.Current.Dispatcher.InvokeAsync(()=>{
+        RestoreIcons();
+        DesktopIconPixels=DesktopView.IconPixels();
+        foreach(var w in Windows){w.Place();w.Refresh();}
+        QueueSync();
+    });
+    internal void ShowSettings(int page=0,Tile? tile=null){
+        if(Settings==null||!Settings.IsLoaded){Settings=new Settings(this);Settings.Closed+=(_,_)=>Settings=null;Settings.Show();}
+        Settings.Go(page,tile);Settings.WindowState=WindowState.Normal;Settings.Activate();
+        Native.SetForegroundWindow(Native.Handle(Settings));
+    }
+    internal void Changed(){
+        if(Preview)return;
+        dirty=true;save.Stop();save.Start();
+    }
+    internal void LayoutMoved(){
+        if(Preview||quitting)return;
+        dirty=true;Flush();
+    }
+    internal void SaveLayout(){
+        if(Preview||quitting)return;
+        foreach(var win in Windows)if(win.CaptureLayout())dirty=true;
+        Flush();
+    }
+    internal void DesktopMenu(bool on){
+        if(!Preview)Native.Menu(on);
+        Config.DesktopMenu=on;Changed();
+    }
+    internal void Restyle(){
+        Changed();
+        foreach(var w in Windows)w.StyleChanged();
+    }
+    void Flush(){
+        save.Stop();if(!dirty)return;
+        try{Store.Save(Config);dirty=false;}
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException){
+            Store.Log(e);if(!quitting){save.Interval=TimeSpan.FromSeconds(1);save.Start();}
+        }
+    }
+    internal void Rebuild(){
+        foreach(var w in Windows)w.Close();Windows.Clear();StopWatch();
+        if(Paused||Preview)return;
+        host=Native.DesktopHost();
+        foreach(var t in Config.Tiles){
+            var win=new TileWindow(t,Config,this);Windows.Add(win);
+            if(!Hidden&&host!=0){win.Show();win.Place();}
+        }
+        Layer();Watch();SyncVirtual();
+    }
+    void Watch(){
+        if(Paused||Preview)return;
+        var dirs=Config.Tiles.Where(t=>t.Mapped).Select(t=>t.Folder).Concat(Files.Roots())
+            .Concat(Config.Tiles.Where(t=>!t.Mapped).SelectMany(t=>t.Paths)
+                .Where(Path.IsPathFullyQualified).Select(p=>Path.GetDirectoryName(p)??"").Distinct(StringComparer.OrdinalIgnoreCase).Take(128))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach(var w in watchers.Where(w=>!dirs.Contains(w.Path)).ToArray()){w.Dispose();watchers.Remove(w);}
+        foreach(var path in dirs){
+            if(watchers.Any(w=>Profile.Eq(w.Path,path)))continue;
+            if(!Directory.Exists(path))continue;
+            try{
+                var w=new FileSystemWatcher(path){NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName};
+                w.Created+=Notify;w.Deleted+=Notify;w.Renamed+=Notify;
+                w.Error+=(_,_)=>Application.Current?.Dispatcher.InvokeAsync(()=>{CancelWarmup();QueueSync();});
+                w.EnableRaisingEvents=true;watchers.Add(w);
+            }catch(IOException){}catch(ArgumentException){}catch(UnauthorizedAccessException){}
+        }
+    }
+    void StopWatch(){foreach(var w in watchers)w.Dispose();watchers.Clear();refresh.Stop();folderChanges.Clear();incoming.Clear();}
+    readonly HashSet<Tile> folderChanges=new();
+    void Notify(object sender,FileSystemEventArgs e){
+        Application.Current?.Dispatcher.InvokeAsync(()=>{
+            if(quitting||Paused||!watchers.Contains((FileSystemWatcher)sender))return;
+            var previous=(e as RenamedEventArgs)?.OldFullPath;
+            bool desktop=TileFiles.AtDesktop(e.FullPath,Files.Roots());
+            bool relevant=false;
+            foreach(var t in Config.Tiles){
+                if(t.Mapped?Profile.Eq(t.Folder,((FileSystemWatcher)sender).Path):
+                   t.Paths.Any(p=>Profile.Eq(p,e.FullPath)||previous!=null&&Profile.Eq(p,previous))){
+                    folderChanges.Add(t);relevant=true;
+                }
+            }
+            if(!desktop&&!relevant)return;
+            if(desktop)CancelWarmup();
+            Files.InvalidateIcon(e.FullPath);
+            if(previous!=null)Files.InvalidateIcon(previous);
+            if(e is RenamedEventArgs rename&&Config.RenameReference(rename.OldFullPath,rename.FullPath))Changed();
+            if(e.ChangeType==WatcherChangeTypes.Created&&Config.SortNewDesktop&&desktop)
+                incoming.Add(e.FullPath);
+            QueueSync();
+        });
+    }
+    readonly HashSet<string> incoming=new(StringComparer.OrdinalIgnoreCase);
+    void QueueSync(){
+        if(quitting||Paused||Preview)return;
+        refresh.Stop();refresh.Start();
+    }
+    void SyncFolder(){
+        if(Windows.Any(w=>w.IsBusy)||draggingItem)return;
+        refresh.Stop();
+        if(Config.SortNewDesktop&&incoming.Count!=0){
+            try{
+                var old=Config.Tiles.Count;
+                var files=Files.Desktop(false).Where(p=>incoming.Contains(p)).ToArray();
+                incoming.Clear();
+                if(Config.Classify(files)>0){
+                    foreach(var t in Config.Tiles.Where(t=>t.Paths.Intersect(files,StringComparer.OrdinalIgnoreCase).Any()))folderChanges.Add(t);
+                    Changed();
+                }
+                if(old!=Config.Tiles.Count){Rebuild();Settings?.RefreshCounts();return;}
+            }catch(Exception ex){Store.Log(ex);}
+        }
+        incoming.Clear();
+        foreach(var w in Windows)if(folderChanges.Contains(w.Tile))w.Refresh();
+        folderChanges.Clear();
+        SyncVirtual();Settings?.RefreshCounts();
+    }
+    void Layer(){
+        if(host==0||Hidden||Paused)return;
+        LayerIcons();
+        var handles=Windows.Select(w=>w.Hwnd).ToHashSet();
+        foreach(var w in Windows){
+            if(w.IsBusy)continue;
+            if(!w.IsVisible){w.Show();w.Place();}
+            if(Native.IsIconic(w.Hwnd))Native.ShowWindow(w.Hwnd,4);
+            Native.FloatAbove(w.Hwnd,iconTop!=0?iconTop:host,handles);
+        }
+    }
+    void Poll(){
+        if(exit?.WaitOne(0)==true){Quit();return;}
+        if(wake?.WaitOne(0)==true)ShowSettings();
+        if(++pollCount%4==0){
+            CheckIcons();
+            bool conflict=Native.Tencent;
+            if(conflict&&!Conflict&&!Paused)Pause();
+            if(conflict!=Conflict){Conflict=conflict;Settings?.Reload();}
+        }
+        if(Paused)return;
+        var next=Native.DesktopHost();
+        if(next!=host){
+            host=next;
+            RestoreIcons();
+            if(host!=0)QueueSync();
+            if(host==0)foreach(var w in Windows)w.Hide();
+        }
+        Layer();
+    }
+    internal void Toggle(){
+        if(Paused){ShowSettings();return;}
+        if(!Hidden&&!RestoreIcons())return;
+        Hidden=!Hidden;
+        if(Hidden)foreach(var w in Windows)w.Hide();else {Layer();SyncVirtual();}
+        Settings?.Reload();
+    }
+    internal void Pause(){
+        Conflict=Native.Tencent;
+        if(Paused&&Conflict){Warn("请先从腾讯桌面整理的托盘菜单退出，再点击恢复。也可直接使用独立测试程序。");return;}
+        if(!Paused&&!RestoreIcons()){Warn("图标尚未恢复，保留现有格子。请检查桌面右键的“查看”菜单。");return;}
+        Hidden=false;Paused=!Paused;Rebuild();Settings?.Reload();
+    }
+    internal void Arrange(){
+        var all=Files.Desktop(false);var next=System.Text.Json.JsonSerializer.Deserialize<Profile>(System.Text.Json.JsonSerializer.Serialize(Config))!;
+        int n=next.Classify(all,true);
+        if(!Ask("将新增 "+n+" 个文件引用，手动分组优先。不会搬动文件。\n\n"+string.Join("\n",next.Tiles.Where(t=>!t.Mapped).Select(t=>t.Title+"    "+t.Paths.Count+" 项"))+"\n\n移出格子可以解除分组。确定应用吗？"))return;
+        Store.Save(Config,Store.Last);Config=next;Commit();
+    }
+    internal void Undo(){
+        if(!Ask("恢复上次整理前的格子和设置？整理后的布局更改将被替换，源文件不会改变。"))return;
+        LoadLayout(Store.Read(Store.Last));
+    }
+    internal void LoadLayout(Profile next){
+        TileFiles.AdoptLegacy(next);
+        next.DesktopMenu=Config.DesktopMenu;next.HideGroupedIcons=Config.HideGroupedIcons;
+        Config=next;RegisterKey();Commit();
+    }
+    void Commit(){Changed();Rebuild();Settings?.Reload();}
+    internal void Create(bool mapped){
+        if(mapped){
+            var dialog=new Microsoft.Win32.OpenFolderDialog{Title="选择只读映射目录"};
+            if(dialog.ShowDialog()!=true)return;
+            var d=dialog.FolderName;Config.NewGroup(new DirectoryInfo(d).Name,d);
+        } else{
+            var title=InputName(Settings,"新建格子","","输入格子名称，之后可将文件拖入格子。");
+            if(string.IsNullOrWhiteSpace(title))return;
+            Config.NewGroup(title);
+        }
+        Commit();
+    }
+    internal void Rename(Tile t){
+        var title=InputName(Settings,"重命名格子",t.Title,"只修改格子名称，不会更改文件夹路径。");
+        if(title!=null)Rename(t,title);
+    }
+    internal void Rename(Tile t,string title){
+        title=title.Trim();
+        if(string.IsNullOrEmpty(title)||t.Title==title)return;
+        t.Title=title;Changed();Windows.FirstOrDefault(w=>w.Tile==t)?.StyleChanged();Settings?.Reload();
+    }
+    internal void Remove(Tile t){
+        if(!Ask("移除“"+t.Title+"”并解除分组？原文件和目录不会改变。"))return;
+        foreach(var p in t.Paths.ToArray())Config.RemoveRef(t,p);
+        Config.Tiles.Remove(t);Commit();
+    }
+    internal DragDropEffects DropItems(Tile tile,IDataObject data,DragDropEffects allowed,out string error){
+        error="";
+        var effect=TileFiles.Effect(data,allowed,tile);
+        if(effect==DragDropEffects.None||data.GetData(DataFormats.FileDrop) is not string[] files)
+            return DragDropEffects.None;
+        return LinkItems(tile,files,out error)>0?effect:DragDropEffects.None;
+    }
+    internal int LinkItems(Tile tile,IEnumerable<string> paths,out string error){
+        var counts=Config.Tiles.Select(t=>(tile:t,count:t.Paths.Count)).ToArray();
+        int added=TileFiles.Link(Config,tile,paths,out error);
+        if(added>0){
+            if(Complete)foreach(var path in tile.Paths.TakeLast(added))Park(path);
+            ReferencesChanged(counts.Where(pair=>pair.tile.Paths.Count!=pair.count).Select(pair=>pair.tile),!Complete||tile.Paths.Count>500);
+        }
+        return added;
+    }
+    readonly HashSet<Tile> referenceChanges=new();
+    bool updatePending,needsReconcile;
+    void ReferencesChanged(IEnumerable<Tile> affected,bool reconcile=true){
+        Changed();
+        if(Preview&&!testingDesktop)return;
+        referenceChanges.UnionWith(affected);
+        needsReconcile|=reconcile;
+        if(updatePending)return;
+        updatePending=true;
+        // Let Explorer finish the OLE session before changing desktop visibility.
+        Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Normal,new Action(()=>{
+            updatePending=false;
+            bool sync=needsReconcile;
+            needsReconcile=false;
+            if(quitting||Paused){referenceChanges.Clear();return;}
+            if(sync)SyncVirtual();
+            foreach(var w in Windows)if(referenceChanges.Contains(w.Tile))w.Refresh();
+            referenceChanges.Clear();
+            Watch();Settings?.RefreshCounts();
+        }));
+    }
+    internal void RemovePath(Tile tile,string path){
+        if(tile.Mapped||!tile.Paths.Contains(path,StringComparer.OrdinalIgnoreCase))return;
+        Config.RemoveRef(tile,path);ReferencesChanged(new[]{tile});
+    }
+    internal string[] Paths(Tile t,out string? error){
+        error=null;
+        try{return t.Mapped?Files.Visible(t.Folder):TileFiles.Visible(t);}
+        catch(Exception e){error="目录不可用，请检查路径或磁盘。\n"+e.Message;return Array.Empty<string>();}
+    }
+    internal void Quit(){
+        // Commit the current profile even when the last change was an
+        // in-memory upgrade and no timer is pending.
+        if(!Preview)dirty=true;
+        SaveLayout();
+        if(dirty){Warn("布局保存失败，请检查配置目录是否可写。格子将继续运行。");return;}
+        if(!RestoreIcons()){Warn("未能恢复图标，请先右键系统桌面，勾选“查看”中的“显示桌面图标”。");return;}
+        Application.Current.Shutdown();
+    }
+    public void Dispose(){
+        SaveLayout();quitting=true;poll.Stop();save.Stop();StopWatch();RestoreIcons();lease.Dispose();
+        if(!Preview)Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplayChange;
+        if(channel!=null){Native.UnregisterHotKey(channel.Handle,87);channel.Dispose();}
+        if(!Preview)try{Native.Menu(false);}catch(Exception e){Store.Log(e);}
+        Flush();
+    }
+}

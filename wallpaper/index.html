@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>栖格 / 壁纸点击计数</title>
+<style>
+*{box-sizing:border-box;user-select:none}html,body{margin:0;width:100%;height:100%;overflow:hidden}
+body{color:#eefbff;font:16px "Microsoft YaHei UI",sans-serif;background:radial-gradient(ellipse at 30% 110%,#568e9c 0,transparent 55%),linear-gradient(150deg,#10253f,#155364);cursor:crosshair}
+body:before{content:"";position:absolute;inset:0;background:radial-gradient(#e2fffd2b 1px, transparent 1.5px);background-size:32px 32px;pointer-events:none}
+header{text-align:center;position:absolute;left:50%;top:7%;transform:translateX(-50%);white-space:nowrap}
+h1{font-size:clamp(22px,2.2vw,36px);letter-spacing:2px;margin:0 0 9px}p{font-size:clamp(13px,1.1vw,18px);color:#c3dcdf;margin:6px}
+#ball{position:absolute;left:50%;top:44%;height:clamp(100px,16vh,160px);aspect-ratio:1;border-radius:50%;cursor:grab;transform:translate(-50%,-50%);background:#ffdc99;display:grid;place-items:center;color:#12374c;font-size:clamp(30px,6vh,72px);font-weight:700;box-shadow:0 0 0 17px #efffff18,0 0 0 42px #efffff0a,0 0 105px #90edf653}
+#ball.alt{background:#90f2d0}#ball:active{cursor:grabbing}
+footer{position:absolute;width:min(880px,91vw);left:50%;bottom:10%;transform:translateX(-50%);text-align:center}
+#stats{display:flex;border:1px solid #caebed47;background:#0c283eca;border-radius:18px;padding:1.1em .25em;align-items:center}
+#stats div{flex:1;border-right:1px solid #9cb9c740;color:#c4d9e8;font-size:clamp(11px,1vw,16px)}
+#stats div:last-child{border:0}b{display:block;font-size:clamp(20px,2.4vw,36px);line-height:1.25;color:#8af0d2;font-weight:600;font-variant-numeric:tabular-nums}
+section{display:flex;justify-content:space-between;align-items:center;margin-top:12px}
+button{font:inherit;font-size:14px;cursor:pointer;background:#c0f3e7;color:#154944;padding:.55em 1.25em;border:0;border-radius:8px}
+#mark{position:absolute;pointer-events:none;border:2px solid white;width:24px;height:24px;transform:translate(-50%,-50%);border-radius:50%;display:none}
+</style>
+</head>
+<body>
+<header><h1>壁纸交互检测</h1><p>在空白处单击、双击，或拖动光球。数字显示有效单击总数。</p></header>
+<div id="ball">0</div>
+<footer><div id="stats">
+<div><b>0</b>按下</div><div><b>0</b>释放</div><div><b>0</b>有效单击</div>
+<div><b>0</b>双击</div><div><b>0</b>拖动</div><div><b>0</b>孤立释放</div>
+</div><section><p id="msg">测试事件仅在本地计数。双击按两次单击计入。</p><button id="reset">清零</button></section></footer>
+<div id="mark"></div>
+<script>
+'use strict';
+const ball=document.querySelector('#ball'), reset=document.querySelector('#reset'), stats=[...document.querySelectorAll('b')];
+const msg=document.querySelector('#msg'),mark=document.querySelector('#mark');
+let counts=[0,0,0,0,0,0],held=null,valid=false;
+function paint(){stats.forEach((el,i)=>el.textContent=counts[i]);ball.textContent=counts[2];ball.classList.toggle('alt',counts[2]%2===1)}
+function tag(e){Object.assign(mark.style,{left:e.clientX+'px',top:e.clientY+'px',display:'block'})}
+function move(e){
+ if(!held)return;
+ if(Math.hypot(e.clientX-held.x,e.clientY-held.y)>5)held.drag=true;
+ if(held.drag&&held.ball){
+  ball.style.left=Math.max(0,Math.min(innerWidth,e.clientX-held.dx))+'px';
+  ball.style.top=Math.max(0,Math.min(innerHeight,e.clientY-held.dy))+'px';
+ }
+}
+document.addEventListener('mousedown',e=>{
+ if(e.button!==0||e.target===reset)return;
+ const b=ball.getBoundingClientRect();
+ held={x:e.clientX,y:e.clientY,drag:false,ball:e.target===ball,dx:e.clientX-b.x-b.width/2,dy:e.clientY-b.y-b.height/2};
+ counts[0]++;valid=false;tag(e);paint()
+});
+document.addEventListener('mousemove',move);
+document.addEventListener('mouseup',e=>{
+ if(e.button!==0||(!held&&e.target===reset))return;
+ counts[1]++;move(e);valid=!!held&&!held.drag;
+ if(!held){counts[5]++;msg.textContent='仅收到释放，不计为点击。'}
+ else if(held.drag){counts[4]++;msg.textContent='拖动结束'}
+ held=null;paint();
+});
+document.addEventListener('click',e=>{
+ if(e.target===reset||!valid)return;
+ counts[2]++;valid=false;tag(e);paint();msg.textContent='点击位置    X '+e.clientX+'    Y '+e.clientY;
+});
+document.addEventListener('dblclick',e=>{if(e.target!==reset){counts[3]++;paint()}});
+reset.onclick=()=>{counts.fill(0);held=null;valid=false;ball.style.left='50%';ball.style.top='44%';mark.style.display='none';msg.textContent='已清零';paint()};
+</script>
+</body></html>

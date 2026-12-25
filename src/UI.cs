@@ -1,0 +1,169 @@
+using System.Windows.Markup;
+using System.Windows.Shapes;
+namespace QiGe;
+internal static class UI {
+    public const string Ink="#142F45", Muted="#526D80", Accent="#087B76", Faint="#E1EBEF", BackgroundColor="#F3F7F9";
+    public static readonly FontFamily Cn=new("Microsoft YaHei UI");
+    public static readonly FontFamily Symbols=new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    public static readonly string[] Tones={"#192F49","#104541","#373755","#4D3441","#235F96","#0E776D","#81522D","#484D57"};
+    public static readonly string[] ToneNames={"深海蓝","松柏绿","暮光紫","玫瑰棕","湖蓝","碧绿","栗色","石墨灰"};
+    static readonly Dictionary<string,SolidColorBrush> BrushesCache=new();
+    public static SolidColorBrush B(string c){
+        if(!BrushesCache.TryGetValue(c,out var v)){
+            v=new SolidColorBrush((Color)ColorConverter.ConvertFromString(c));v.Freeze();BrushesCache[c]=v;
+        }
+        return v;
+    }
+    public static Brush Tinted(string hex,int opacity){
+        // A zero-alpha layered window cannot receive a drop on a blank area.
+        var c=B(hex).Color;c.A=(byte)Math.Max(1,Math.Round(255*opacity/100.0));
+        var brush=new SolidColorBrush(c);brush.Freeze();return brush;
+    }
+    public static string OnColor(string hex,int opacity=100){
+        var c=B(hex).Color;
+        return opacity>=48&&(c.R*299+c.G*587+c.B*114)>150000?"#132B3C":"#FFFFFF";
+    }
+    public static void Base(Window w,string title,double width,double height){
+        w.Title=title;w.Width=width;w.Height=height;
+        w.Background=B(BackgroundColor);w.FontFamily=Cn;w.FontSize=14;
+        w.Foreground=B(Ink);w.UseLayoutRounding=true;
+        w.Icon=BitmapFrame.Create(new Uri("pack://application:,,,/qige.ico"));
+        w.WindowStartupLocation=WindowStartupLocation.CenterScreen;
+        TextOptions.SetTextFormattingMode(w,TextFormattingMode.Display);
+    }
+    public static Thickness M(double l=0,double t=0,double r=0,double b=0)=>new(l,t,r,b);
+    public static TextBlock Txt(string t,double size=14,string color=Ink,bool bold=false) =>
+        new(){Text=t,Foreground=B(color),FontFamily=Cn,FontSize=size,FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,
+              TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
+    public static TextBlock Glyph(string glyph,double size=16,string color=Ink) {
+        var t=Txt(glyph,size,color);t.FontFamily=Symbols;t.TextWrapping=TextWrapping.NoWrap;t.HorizontalAlignment=HorizontalAlignment.Center;return t;
+    }
+    public static Border Box(UIElement child,string bg="White",int corner=12,double pad=14,string? line=null){
+        return new(){Child=child,Background=B(bg),CornerRadius=new(corner),Padding=new(pad),BorderBrush=line==null?null:B(line),BorderThickness=new(line==null?0:1)};
+    }
+    public static StackPanel Stack(params UIElement[] list){var p=new StackPanel();foreach(var el in list)p.Children.Add(el);return p;}
+    public static StackPanel Row(params UIElement[] list){var p=Stack(list);p.Orientation=Orientation.Horizontal;return p;}
+    public static DockPanel Docked(UIElement left,UIElement right){
+        var p=new DockPanel();DockPanel.SetDock(right,Dock.Right);p.Children.Add(right);p.Children.Add(left);return p;
+    }
+    public static T Gap<T>(this T c,double top=0,double bottom=0,double left=0,double right=0) where T:FrameworkElement{
+        c.Margin=M(left,top,right,bottom);return c;
+    }
+    static readonly ControlTemplate ButtonTemplate=(ControlTemplate)XamlReader.Parse("""
+      <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Button">
+        <Border x:Name="frame" Background="{TemplateBinding Background}" CornerRadius="7"
+                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+          <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="False" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="frame" Property="Opacity" Value="0.79"/></Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="frame" Property="Opacity" Value="0.55"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="frame" Property="Opacity" Value="0.5"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="frame" Property="BorderBrush" Value="#16B3A7"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    """);
+    public static Button Btn(string text,Action onClick,bool primary=false){
+        var b=new Button{Content=text,Template=ButtonTemplate,FontFamily=Cn,FontSize=13.5,Cursor=Cursors.Hand,Background=B(primary?Accent:"White"),Foreground=B(primary?"White":Ink),BorderBrush=B(primary?Accent:"#D4E0E6"),BorderThickness=new(1), Padding=M(14,8,14,8),VerticalAlignment=VerticalAlignment.Center};
+        b.Click+=(_,_)=>Run(onClick);return b;
+    }
+    public static Button IconBtn(string glyph,string tip,Action click){
+        var b=Btn("",click);b.Content=Glyph(glyph,14,"White");b.Width=30;b.Height=29;b.Padding=new(0);
+        b.ToolTip=tip;b.Background=B("#0AFFFFFF");b.BorderThickness=new(0);b.Focusable=false;
+        b.MouseEnter+=(_,_)=>b.Background=B("#38FFFFFF");b.MouseLeave+=(_,_)=>b.Background=B("#0AFFFFFF");
+        System.Windows.Automation.AutomationProperties.SetName(b,tip);return b;
+    }
+    static readonly ControlTemplate RangeTemplate=(ControlTemplate)XamlReader.Parse("""
+      <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Slider">
+        <Grid Background="Transparent">
+          <Border Height="5" Background="#DFEAEE" CornerRadius="2.5" VerticalAlignment="Center" Margin="7,0"/>
+          <Track x:Name="PART_Track" VerticalAlignment="Center" Height="24">
+            <Track.DecreaseRepeatButton>
+              <RepeatButton Focusable="False" Command="Slider.DecreaseLarge">
+                <RepeatButton.Template><ControlTemplate TargetType="RepeatButton">
+                  <Border Height="5" Background="#10877F" CornerRadius="2.5" Margin="7,0,-10,0"/>
+                </ControlTemplate></RepeatButton.Template>
+              </RepeatButton>
+            </Track.DecreaseRepeatButton>
+            <Track.Thumb>
+              <Thumb Width="20" Height="20" Cursor="Hand">
+                <Thumb.Template><ControlTemplate TargetType="Thumb">
+                  <Grid><Ellipse x:Name="rim" Fill="White" Stroke="#B7CECE" StrokeThickness="1"/>
+                    <Ellipse x:Name="core" Margin="4" Fill="#087B76"/></Grid>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="core" Property="Margin" Value="3"/></Trigger>
+                    <Trigger Property="IsDragging" Value="True"><Setter TargetName="rim" Property="Stroke" Value="#087B76"/></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate></Thumb.Template>
+              </Thumb>
+            </Track.Thumb>
+            <Track.IncreaseRepeatButton>
+              <RepeatButton Focusable="False" Command="Slider.IncreaseLarge">
+                <RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></RepeatButton.Template>
+              </RepeatButton>
+            </Track.IncreaseRepeatButton>
+          </Track>
+        </Grid>
+      </ControlTemplate>
+    """);
+    public static Slider RangeSlider(int from,int to,int initial)=>new(){
+        Template=RangeTemplate,Minimum=from,Maximum=to,Value=initial,TickFrequency=1,IsSnapToTickEnabled=true,
+        SmallChange=1,LargeChange=5,VerticalAlignment=VerticalAlignment.Center,Height=24,IsMoveToPointEnabled=true
+    };
+    static readonly ControlTemplate SwitchTemplate=(ControlTemplate)XamlReader.Parse("""
+       <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="CheckBox">
+         <Border x:Name="track" Width="43" Height="24" CornerRadius="12" Background="#92A5B3" Padding="3">
+           <Ellipse x:Name="thumb" Width="18" Height="18" Fill="White" HorizontalAlignment="Left"/>
+         </Border>
+         <ControlTemplate.Triggers>
+           <Trigger Property="IsChecked" Value="True">
+             <Setter TargetName="track" Property="Background" Value="#087B76"/>
+             <Setter TargetName="thumb" Property="HorizontalAlignment" Value="Right"/>
+           </Trigger>
+           <Trigger Property="IsEnabled" Value="False"><Setter TargetName="track" Property="Opacity" Value="0.42"/></Trigger>
+         </ControlTemplate.Triggers>
+       </ControlTemplate>
+    """);
+    public static CheckBox Switch(string label,bool state,Action<bool> changed){
+        var c=new CheckBox{IsChecked=state,Template=SwitchTemplate,Cursor=Cursors.Hand,VerticalAlignment=VerticalAlignment.Center};
+        System.Windows.Automation.AutomationProperties.SetName(c,label);
+        c.Click+=(_,_)=>{try{changed(c.IsChecked==true);}catch(Exception e){c.IsChecked=c.IsChecked!=true;Warn(e.Message);}};
+        return c;
+    }
+    public static MenuItem MI(string label,Action click,bool? check=null){
+        var m=new MenuItem{Header=label,FontFamily=Cn,FontSize=13.5,Padding=M(6,5,10,5)};
+        m.Click+=(_,_)=>Run(click);if(check.HasValue)m.IsChecked=check.Value;return m;
+    }
+    public static ContextMenu MenuOf(params object[] items){
+        var m=new ContextMenu {FontFamily=Cn,Padding=new Thickness(4),MinWidth=184};
+        foreach(var o in items)m.Items.Add(o);return m;
+    }
+    public static void Warn(string s)=>MessageBox.Show(s,"栖格桌面",MessageBoxButton.OK,MessageBoxImage.Information);
+    public static void Run(Action a){try{a();}catch(Exception e){Store.Log(e);Warn(e.Message);}}
+    public static bool Ask(string s)=>MessageBox.Show(s,"栖格桌面",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;
+    public static string? InputName(Window? owner,string title,string initial,string help){
+        var w=new Window{ResizeMode=ResizeMode.NoResize,ShowInTaskbar=false};
+        Base(w,title,438,243);
+        if(owner is {IsVisible:true}){w.Owner=owner;w.WindowStartupLocation=WindowStartupLocation.CenterOwner;}
+        var box=new TextBox{Text=initial,Padding=new Thickness(8),MaxLength=256,FontSize=15,BorderBrush=B("#C9D7E1")};
+        var ok=Btn("确定",()=>w.DialogResult=true,true);ok.IsDefault=true;
+        var cancel=Btn("取消",()=>w.DialogResult=false);cancel.IsCancel=true;
+        var actions=Row(cancel.Gap(right:10),ok);actions.HorizontalAlignment=HorizontalAlignment.Right;
+        w.Content=Stack(Txt(help,13,Muted).Gap(bottom:12),box,actions.Gap(20)).Gap(20,16,22,22);
+        w.Loaded+=(_,_)=>{box.Focus();box.SelectAll();};
+        return w.ShowDialog()==true?box.Text.Trim():null;
+    }
+    public static DispatcherTimer Timer(int ms,Action tick){
+        var t=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(ms)};
+        t.Tick+=(_,_)=>tick();return t;
+    }
+    public static void SavePicture(FrameworkElement control,string path){
+        control.UpdateLayout();
+        var bmp=new RenderTargetBitmap((int)Math.Ceiling(control.ActualWidth),(int)Math.Ceiling(control.ActualHeight),96,96,PixelFormats.Pbgra32);
+        bmp.Render(control);
+        using var f=File.Create(path);var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bmp));enc.Save(f);
+    }
+}

@@ -1,0 +1,280 @@
+using System.Text.Json;
+using System.IO.Enumeration;
+namespace QiGe;
+
+internal sealed class Tile {
+    public string Id {get;set;}=Guid.NewGuid().ToString("N");
+    public string Title {get;set;}="新格子";
+    public string Screen {get;set;}="";
+    public int X {get;set;}=50;
+    public int Y {get;set;}=50;
+    public int Width {get;set;}=340;
+    public int Height {get;set;}=248;
+    public bool Folded {get;set;}
+    public bool Locked {get;set;}
+    public bool? Auto {get;set;}
+    public string Folder {get;set;}="";
+    public string Rules {get;set;}="";
+    public int Tone {get;set;}
+    public string? ColorHex {get;set;}
+    public int? Opacity {get;set;}
+    public int? Radius {get;set;}
+    public bool Inbox {get;set;}
+    public int Sort {get;set;}
+    public List<string> Paths {get;set;}=new();
+    public bool Mapped=>Folder.Length>0;
+    public bool Accepts(string path) {
+        if(Mapped||path.StartsWith("::"))return false;
+        bool dir=Directory.Exists(path);
+        foreach(var raw in Rules.Split(new[]{',','，',';','；',' '},StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)){
+            if(raw=="文件夹"&&dir)return true;
+            if(!dir&&FileSystemName.MatchesSimpleExpression(raw.StartsWith('.')?"*"+raw:raw,Path.GetFileName(path),true))return true;
+        }
+        return false;
+    }
+}
+
+internal sealed class Profile {
+    public List<Tile> Tiles {get;set;}=new();
+    public bool AutoFold {get;set;}=true;
+    public bool ArrowsOff {get;set;}=true;
+    public bool AutoSort {get;set;}=true;
+    public bool SnapTiles {get;set;}=true;
+    public int OpenMs {get;set;}=60;
+    public int CloseMs {get;set;}=800;
+    public int Opacity {get;set;}=90;
+    public string? ColorHex {get;set;}
+    public int Radius {get;set;}=12;
+    public bool DesktopMenu {get;set;}=true;
+    public bool HideGroupedIcons {get;set;}=true;
+    public bool SortNewDesktop {get;set;}
+    public bool LegacyChecked {get;set;}
+    public bool FollowDesktopSize {get;set;}=true;
+    public int IconSize {get;set;}=34;
+    public string HotKey {get;set;}="G";
+    public List<string> Excluded {get;set;}=new();
+    public string ColorOf(Tile t)=>t.ColorHex??ColorHex??Tones[t.Tone];
+    public int OpacityOf(Tile t)=>t.Opacity??Opacity;
+    public int RadiusOf(Tile t)=>t.Radius??Radius;
+    public void Style(Tile? target,string? color=null,int? opacity=null,int? radius=null,bool reset=false){
+        if(target==null){
+            if(color!=null||reset)ColorHex=reset?null:color;
+            if(opacity.HasValue||reset)Opacity=reset?90:opacity!.Value;
+            if(radius.HasValue||reset)Radius=reset?12:radius!.Value;
+        }
+        foreach(var t in Tiles.Where(t=>target==null||target==t)){
+            if(color!=null||reset)t.ColorHex=target==null||reset?null:color;
+            if(opacity.HasValue||reset)t.Opacity=target==null||reset?null:opacity;
+            if(radius.HasValue||reset)t.Radius=target==null||reset?null:radius;
+        }
+    }
+    public static Profile New() => new() {Tiles=new(){
+        new(){Title="常用工具",X=28,Y=38,Rules="*.lnk,*.url,*.exe,*.appref-ms"},
+        new(){Title="项目资料",X=28,Y=310,Tone=1,Rules="文件夹,*.pdf,*.doc*,*.xls*,*.ppt*,*.txt,*.md"}
+    }};
+    public Tile NewGroup(string title,string dir=""){
+        var n=Tiles.Count;
+        if(n>=200)throw new InvalidOperationException("格子数量已达上限。");
+        var item=new Tile {Title=title,Folder=dir,X=28+(n/2%4)*360+(n/8)*32,Y=38+(n%2)*272+(n/8)*28,Tone=n%4};
+        Tiles.Add(item);return item;
+    }
+    public bool Assign(Tile target,string path) {
+        if(target.Mapped||!Tiles.Contains(target))return false;
+        foreach(var g in Tiles)g.Paths.RemoveAll(p=>Eq(p,path));
+        Excluded.RemoveAll(p=>Eq(p,path));
+        target.Paths.Add(path);return true;
+    }
+    public bool RenameReference(string previous,string current) {
+        var target=Tiles.FirstOrDefault(t=>!t.Mapped&&t.Paths.Any(p=>Eq(p,previous)));
+        if(target==null)return false;
+        target.Paths.RemoveAll(p=>Eq(p,previous));
+        return Assign(target,current);
+    }
+    public bool Forget(string path){
+        bool changed=false;
+        foreach(var g in Tiles)changed|=g.Paths.RemoveAll(p=>Eq(p,path))>0;
+        return changed;
+    }
+    public void RemoveRef(Tile tile,string path) {
+        tile.Paths.RemoveAll(p=>Eq(p,path));
+        if(!Excluded.Contains(path,StringComparer.OrdinalIgnoreCase))Excluded.Add(path);
+    }
+    public int Classify(IEnumerable<string> paths,bool reset=false,bool force=false){
+        var known=new HashSet<string>(Tiles.SelectMany(t=>t.Paths),StringComparer.OrdinalIgnoreCase);
+        if(!reset && !force)known.UnionWith(Excluded);
+        var count=0;
+        foreach(var p in paths){
+            if(!known.Add(p)) continue;
+            Tile? t=null;
+            if(AutoSort||reset)t=Tiles.FirstOrDefault(g=>g.Accepts(p));
+            if(t==null){
+                t=Tiles.FirstOrDefault(g=>!g.Mapped&&g.Inbox)??Tiles.FirstOrDefault(g=>!g.Mapped&&g.Title=="待整理")??NewGroup("待整理");
+                t.Inbox=true;
+            }
+            t.Paths.Add(p);count++;
+        }
+        if(reset||force)Excluded.Clear();
+        return count;
+    }
+    public void Normalize(){
+        if(Tiles==null||Excluded==null||Tiles.Count>200||Tiles.Any(t=>t==null||string.IsNullOrWhiteSpace(t.Title)||t.Folder==null||t.Rules==null||t.Paths==null||!Guid.TryParseExact(t.Id,"N",out _))||Tiles.Select(t=>t.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=Tiles.Count)
+            throw new InvalidDataException("布局文件内容不完整");
+        OpenMs=Math.Clamp(OpenMs,0,3000);CloseMs=Math.Clamp(CloseMs,150,10000);
+        static string? Hex(string? value)=>value is {Length:7}&&value[0]=='#'&&value.Skip(1).All(Uri.IsHexDigit)?value.ToUpperInvariant():null;
+        IconSize=Math.Clamp(IconSize,16,256);Opacity=Math.Clamp(Opacity,0,100);
+        ColorHex=Hex(ColorHex);Radius=Math.Clamp(Radius,0,32);
+        if(HotKey==null||HotKey.Length!=1||HotKey[0] is <'A' or >'Z')HotKey="G";
+        var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var t in Tiles){
+            t.Id=t.Id.ToLowerInvariant();t.ColorHex=Hex(t.ColorHex);
+            if(t.Opacity is int opacity)t.Opacity=Math.Clamp(opacity,0,100);
+            if(t.Radius is int r)t.Radius=Math.Clamp(r,0,32);
+            t.Width=Math.Clamp(t.Width,206,3000); t.Height=Math.Clamp(t.Height,130,2200);
+            t.Tone=Math.Clamp(t.Tone,0,3);t.Sort=Math.Clamp(t.Sort,0,3);
+            t.Paths=t.Mapped?new():t.Paths.Where(p=>!string.IsNullOrWhiteSpace(p)&&seen.Add(p)).ToList();
+        }
+    }
+    internal static bool Eq(string a,string b)=>string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
+}
+
+internal static class Store {
+    // A packaged launcher and Explorer can have different virtualized LocalAppData.
+    // Use the same per-user directory for both launch paths.
+    internal static readonly string LegacyDir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"QiGeDesktop");
+    internal static string Dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".QiGeDesktop");
+    internal static string Config=>Path.Combine(Dir,"layout.json");
+    internal static string Last=>Path.Combine(Dir,"before-sort.json");
+    internal static string Recovery=>Path.Combine(Dir,"restore-icons.pending");
+    internal static readonly JsonSerializerOptions Json=new(){WriteIndented=true,Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
+    public static Profile Read(string path){
+        using var json=JsonDocument.Parse(File.ReadAllText(path));
+        var p=json.Deserialize<Profile>(Json)??throw new InvalidDataException();
+        if(p.OpenMs==300&&!json.RootElement.TryGetProperty(nameof(Profile.SnapTiles),out _))p.OpenMs=60;
+        p.Normalize();return p;
+    }
+    internal static void Migrate(){
+        if(File.Exists(Config)||File.Exists(Config+".bak"))return;
+        var source=Path.Combine(LegacyDir,"layout.json");
+        if(!File.Exists(source)&&!File.Exists(source+".bak"))return;
+        Profile old;
+        try{old=Read(source);}catch when(File.Exists(source+".bak")){old=Read(source+".bak");}
+        Save(old);
+        var undo=Path.Combine(LegacyDir,"before-sort.json");
+        if(File.Exists(undo)&&!File.Exists(Last))try{File.Copy(undo,Last);}catch(IOException e){Log(e);}
+    }
+    public static void Save(Profile p,string? file=null){
+        var path=file??Config;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try {
+            File.WriteAllText(temp,JsonSerializer.Serialize(p,Json));
+            if(File.Exists(path))File.Replace(temp,path,path+".bak",true);
+            else File.Move(temp,path);
+        } finally {if(File.Exists(temp))File.Delete(temp);}
+    }
+    public static Profile Load(){
+        if(!File.Exists(Config))return File.Exists(Config+".bak")?Read(Config+".bak"):Profile.New();
+        try {return Read(Config);}
+        catch {
+            File.Copy(Config,Config+".damaged-"+DateTime.Now.ToString("yyyyMMdd-HHmmssfff"));
+            if(File.Exists(Config+".bak"))return Read(Config+".bak");
+            throw new InvalidDataException("布局读取失败，请保留损坏文件并从备份恢复。");
+        }
+    }
+    public static void Log(Exception ex){
+        try{Directory.CreateDirectory(Dir);File.AppendAllText(Path.Combine(Dir,"error.log"),DateTime.Now+" "+ex+"\n");}catch{}
+    }
+}
+
+internal static class Files {
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> ShellNames=new(StringComparer.OrdinalIgnoreCase);
+    internal static string[] Roots()=>new[]{Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)}
+        .Where(s=>Directory.Exists(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    internal static string[] Visible(string dir){
+        var opts=new EnumerationOptions{IgnoreInaccessible=false,AttributesToSkip=FileAttributes.Hidden|FileAttributes.System};
+        return Directory.EnumerateFileSystemEntries(dir,"*",opts).Where(s=>!Profile.Eq(Path.GetFileName(s),"desktop.ini")).ToArray();
+    }
+    // Desktop virtual objects are kept alongside filesystem entries, never moved.
+    internal static string[] Desktop(bool requireShell){
+        var roots=Roots();
+        if(roots.Length==0)throw new IOException("未找到可读取的桌面目录。");
+        var paths=roots.SelectMany(Visible).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if(requireShell){
+            dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application",true)!)!;
+            dynamic folder=shell.NameSpace(0);
+            if(folder==null)throw new IOException("无法读取系统桌面。");
+            dynamic items=folder.Items();
+            for(int i=0;i<(int)items.Count;i++){
+                dynamic item=items.Item(i);
+                string p=(string)item.Path;
+                if(string.IsNullOrEmpty(p))throw new IOException("存在无法识别的桌面对象。");
+                if(p.StartsWith("::"))ShellNames[p]=(string)item.Name;
+                else if(!Path.IsPathFullyQualified(p))throw new IOException("无法核实特殊项目 "+(string)item.Name);
+                paths.Add(p);
+            }
+        }
+        return paths.OrderBy(Title,StringComparer.CurrentCultureIgnoreCase).ToArray();
+    }
+    internal static bool Shortcut(string p)=>Path.GetExtension(p).ToLowerInvariant() is ".lnk" or ".url" or ".appref-ms";
+    internal static string Title(string p){
+        if(ShellNames.TryGetValue(p,out var s))return s;
+        if(p.StartsWith("::"))return "系统项目";
+        return Shortcut(p)?Path.GetFileNameWithoutExtension(p):Path.GetFileName(p.TrimEnd('\\','/'));
+    }
+    internal static IEnumerable<string> Sorted(IEnumerable<string> list,int sort)=> sort switch{
+        1=>list.OrderBy(Title,StringComparer.CurrentCultureIgnoreCase),
+        2=>list.OrderBy(x=>Path.GetExtension(x)).ThenBy(Title),
+        3=>list.OrderByDescending(p=>p.StartsWith("::")?DateTime.MinValue:File.GetLastWriteTimeUtc(p)),_=>list
+    };
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    struct FileInfoW {
+        public nint icon;public int index; public uint attr;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=260)]public string display;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=80)]public string typeName;
+    }
+    [DllImport("shell32.dll",CharSet=CharSet.Unicode)]static extern nint SHGetFileInfo(string path,uint attrs,out FileInfoW info,uint size,uint flags);
+    [DllImport("shell32.dll",EntryPoint="SHGetFileInfoW",ExactSpelling=true)]static extern nint FileInfoFromPidl(nint pidl,uint attrs,out FileInfoW info,uint size,uint flags);
+    [DllImport("shell32.dll",ExactSpelling=true,CharSet=CharSet.Unicode)]static extern int SHParseDisplayName(string name,nint context,out nint pidl,uint attrs,nint result);
+    static nint SystemIcon(string path,out FileInfoW info){
+        uint size=(uint)Marshal.SizeOf<FileInfoW>();
+        if(!path.StartsWith("::"))return SHGetFileInfo(path,0,out info,size,0x4000);
+        info=default;
+        if(SHParseDisplayName(path,0,out var pidl,0,0)<0||pidl==0)return 0;
+        try{return FileInfoFromPidl(pidl,0,out info,size,0x4008);}
+        finally{Marshal.FreeCoTaskMem(pidl);}
+    }
+    [DllImport("shell32.dll",ExactSpelling=true)]static extern int SHGetImageList(int size,ref Guid iid,out nint images);
+    [DllImport("comctl32.dll")]static extern nint ImageList_GetIcon(nint images,int index,uint flags);
+    static readonly Dictionary<string,Task<ImageSource?>> Icons=new(StringComparer.OrdinalIgnoreCase);
+    static readonly SemaphoreSlim Slots=new(3);
+    internal static async void FillIcon(Image image,string path,UIElement fallback){
+        var bitmap=await IconAsync(path);
+        if(bitmap!=null){image.Source=bitmap;fallback.Visibility=Visibility.Hidden;}
+    }
+    // Requests and cache mutations are confined to the UI thread. The actual
+    // Shell lookup is bounded and shared by the tile and desktop presentations.
+    internal static Task<ImageSource?> IconAsync(string path){
+        if(Icons.TryGetValue(path,out var value))return value;
+        if(Icons.Count>=1024)Icons.Remove(Icons.Keys.First());
+        return Icons[path]=LoadIcon(path);
+    }
+    internal static void InvalidateIcon(string path)=>Icons.Remove(path);
+    static async Task<ImageSource?> LoadIcon(string path){
+        await Slots.WaitAsync();
+        try {
+            return await Task.Run<ImageSource?>(()=>{
+                var systemList=SystemIcon(path,out var info);
+                if(systemList==0)return null;
+                var iid=new Guid("46EB5926-582E-4017-9FDF-E8998DAA0950");
+                if(SHGetImageList(2,ref iid,out var large)>=0&&large!=0){
+                    try{info.icon=ImageList_GetIcon(large,info.index,1);}
+                    finally{Marshal.Release(large);}
+                }
+                if(info.icon==0)info.icon=ImageList_GetIcon(systemList,info.index,1);
+                if(info.icon==0)return null;
+                try{var b=Imaging.CreateBitmapSourceFromHIcon(info.icon,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());b.Freeze();return b;}
+                finally{Native.DestroyIcon(info.icon);}
+            });
+        } catch(Exception){return null;}finally{Slots.Release();}
+    }
+}
