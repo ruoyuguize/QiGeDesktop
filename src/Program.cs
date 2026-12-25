@@ -1,5 +1,28 @@
 namespace QiGe;
 internal sealed class Program {
+    // Summarize real Shell data without logging paths or invoking any menu action.
+    static string InspectIcons(DesktopGlyph[] icons){
+        var grouped=File.Exists(Store.Config)?Store.Read(Store.Config).Tiles.Where(t=>!t.Mapped)
+            .SelectMany(t=>TileFiles.Visible(t)).ToHashSet(StringComparer.OrdinalIgnoreCase):new HashSet<string>();
+        var desktop=icons.Select(i=>i.Path).ToArray();
+        int count=desktop.Count(grouped.Contains);
+        int visible=0;
+        nint hwnd=0;
+        while((hwnd=Native.FindWindowEx(0,hwnd,null,"栖格桌面图标"))!=0)
+            if(Native.IsWindowVisible(hwnd))visible++;
+        var text=new StringBuilder();
+        text.AppendLine($"DesktopGrouped = {count} LooseVisible = {visible} Ungrouped = {icons.Length-count}");
+        foreach(var group in desktop.Concat(grouped).Distinct(StringComparer.OrdinalIgnoreCase)
+                .GroupBy(p=>p.StartsWith("::")?"Shell":Files.Shortcut(p)?Path.GetExtension(p).ToLowerInvariant():"Other")){
+            var paths=group.ToArray();
+            int loaded=0;
+            foreach(var path in paths)if(Files.IconAsync(path).GetAwaiter().GetResult()!=null)loaded++;
+            int verbs;
+            try{verbs=ShellMenu.Build(paths[0],0,default);}catch(COMException ex){verbs=ex.ErrorCode;}
+            text.AppendLine($"{group.Key} Icons = {loaded}/{paths.Length} SampleMenu = {verbs}");
+        }
+        return text.ToString();
+    }
     [STAThread]
     public static int Main(string[] args){
         try{
@@ -9,17 +32,16 @@ internal sealed class Program {
                 var missing=Files.Desktop(false).Except(icons.Select(i=>i.Path),StringComparer.OrdinalIgnoreCase).Count();
                 File.WriteAllText(args.Last(),"DesktopHost = "+(Native.DesktopHost()!=0)+"\nFWF_NOICONS = "+DesktopView.Hidden()+"\nTencent = "+Native.Tencent+"\nScreens = "+Forms.Screen.AllScreens.Length+"\nIconPixels = "+DesktopView.IconPixels()+"\nMenu = "+Native.HasMenu+"\nWallpaper = "+Native.Wallpaper+"\nShell = "+icons.Length+" Missing = "+missing+"\nCoordinates = "+string.Join(", ",icons.Take(6).Select(i=>$"({i.X},{i.Y})")));
                 File.AppendAllText(args.Last(),Environment.NewLine+Native.TileStatus()+Environment.NewLine);
+                if(args.Contains("--icons"))File.AppendAllText(args.Last(),InspectIcons(icons));
                 return 0;
             }
             // Small, mostly static transparent windows don't require a per-process GPU scene.
             RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+#if QIGE_CHECKS
             if(args.Contains("--verify"))return Checks.Start(app,args.Last());
+#endif
             app.DispatcherUnhandledException+=(_,e)=>{Store.Log(e.Exception);e.Handled=true;Warn("遇到异常，已保存诊断信息，将退出并恢复桌面。\n"+e.Exception.Message);app.Shutdown(2);};
-            if(args.Contains("--lab")||Path.GetFileNameWithoutExtension(Native.Exe)=="壁纸交互测试"){
-                var lab=new Lab();lab.Closed+=(_,_)=>app.Shutdown();lab.Show();
-                return app.Run();
-            }
             using var mutex=new Mutex(true,@"Local\QiGe.Desktop.V1",out var first);
             if(args.Contains("--check-virtual")){
                 if(!first||Native.Tencent||File.Exists(Store.Recovery)||DesktopView.Hidden())return 4;
@@ -33,7 +55,7 @@ internal sealed class Program {
             using var wake=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\QiGe.Desktop.OpenSettings");
             using var exit=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\QiGe.Desktop.Quit");
             if(args.Contains("--quit")){
-                if(!first)exit.Set();else Native.Menu(false);
+                if(!first)exit.Set();else Native.RemoveLegacyMenu();
                 return 0;
             }
             if(!first){if(!args.Contains("--startup"))wake.Set();return 0;}
@@ -128,7 +150,7 @@ internal sealed partial class Manager: IDisposable {
     readonly IconLease lease=new();
     readonly EventWaitHandle? wake,exit;
     readonly List<FileSystemWatcher> watchers=new();
-    readonly DispatcherTimer poll,refresh,save;
+    readonly DispatcherTimer poll,refresh,save,startupLimit,layerRetry;
     internal int DesktopIconPixels {get;private set;}=48;
     HwndSource? channel;
     bool dirty,quitting;
@@ -137,6 +159,8 @@ internal sealed partial class Manager: IDisposable {
     internal Manager(EventWaitHandle? start,bool preview=false,EventWaitHandle? exit=null){
         Preview=preview;wake=start;this.exit=exit;
         Config=preview?Profile.New():Store.Load();
+        startupLimit=Timer(2500,FinishStartup);
+        layerRetry=Timer(40,RetryLayer);
         poll=Timer(750,Poll);
         save=Timer(260,()=>Flush());
         refresh=Timer(550,SyncFolder);
@@ -145,10 +169,11 @@ internal sealed partial class Manager: IDisposable {
         if(!Preview&&!IconLease.Recover()){Paused=true;Warn("上次桌面未恢复，请先在系统桌面上检查“显示桌面图标”。");}
         Conflict=Native.Tencent;Paused|=Conflict;
         if(!Preview){
+            if(Config.RepairShortcutReferences())Changed();
             try{if(TileFiles.AdoptLegacy(Config))Changed();}catch(Exception ex){Store.Log(ex);Warn("旧版存储未能完整读取，原件仍保留在 "+TileFiles.LegacyRoot);}
             DesktopIconPixels=DesktopView.IconPixels();
-            try{Native.Menu(Config.DesktopMenu);}
-            catch(Exception e){Store.Log(e);Warn("登记桌面右键菜单失败，仍可右键格子或再次运行栖格进入设置。");}
+            try{Native.RemoveLegacyMenu();}
+            catch(Exception e){Store.Log(e);Warn("旧版桌面菜单清理失败。");}
         }
         var param=new HwndSourceParameters("QiGe 控制"){ParentWindow=new IntPtr(-3),Width=0,Height=0,WindowStyle=0};
         channel=new HwndSource(param);
@@ -157,8 +182,20 @@ internal sealed partial class Manager: IDisposable {
         });
         RegisterKey();
         if(!Preview)Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=DisplayChange;
+        if(!Preview&&!Paused&&Config.HideGroupedIcons){
+            var roots=Files.Roots();
+            if(Config.Tiles.Any(t=>!t.Mapped&&t.Paths.Any(p=>TileFiles.AtDesktop(p,roots))))
+                startupLimit.Start();
+        }
         Rebuild();poll.Start();
         if(openSettings||Paused||Config.Tiles.Count==0)ShowSettings();
+    }
+    internal bool Starting=>startupLimit.IsEnabled;
+    void FinishStartup(){
+        if(!Starting)return;
+        startupLimit.Stop();
+        foreach(var w in Windows)w.Reveal();
+        Settings?.RefreshStatus();
     }
     internal void RegisterKey(){
         if(channel==null||Preview)return;
@@ -189,10 +226,6 @@ internal sealed partial class Manager: IDisposable {
         foreach(var win in Windows)if(win.CaptureLayout())dirty=true;
         Flush();
     }
-    internal void DesktopMenu(bool on){
-        if(!Preview)Native.Menu(on);
-        Config.DesktopMenu=on;Changed();
-    }
     internal void Restyle(){
         Changed();
         foreach(var w in Windows)w.StyleChanged();
@@ -209,7 +242,7 @@ internal sealed partial class Manager: IDisposable {
         if(Paused||Preview)return;
         host=Native.DesktopHost();
         foreach(var t in Config.Tiles){
-            var win=new TileWindow(t,Config,this);Windows.Add(win);
+            var win=new TileWindow(t,Config,this,Starting);Windows.Add(win);
             if(!Hidden&&host!=0){win.Show();win.Place();}
         }
         Layer();Watch();SyncVirtual();
@@ -225,7 +258,8 @@ internal sealed partial class Manager: IDisposable {
             if(watchers.Any(w=>Profile.Eq(w.Path,path)))continue;
             if(!Directory.Exists(path))continue;
             try{
-                var w=new FileSystemWatcher(path){NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName};
+                var w=new FileSystemWatcher(path){NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName|NotifyFilters.LastWrite};
+                w.Changed+=(s,e)=>{if(Files.Shortcut(e.FullPath))Notify(s,e);};
                 w.Created+=Notify;w.Deleted+=Notify;w.Renamed+=Notify;
                 w.Error+=(_,_)=>Application.Current?.Dispatcher.InvokeAsync(()=>{CancelWarmup();QueueSync();});
                 w.EnableRaisingEvents=true;watchers.Add(w);
@@ -247,11 +281,13 @@ internal sealed partial class Manager: IDisposable {
                 }
             }
             if(!desktop&&!relevant)return;
-            if(desktop)CancelWarmup();
             Files.InvalidateIcon(e.FullPath);
+            if(desktop)CancelWarmup();
+            if(desktop&&loose.TryGetValue(e.FullPath,out var current))current.ReloadIcon();
+            if(desktop&&parked.TryGetValue(e.FullPath,out var hidden))hidden.ReloadIcon();
             if(previous!=null)Files.InvalidateIcon(previous);
             if(e is RenamedEventArgs rename&&Config.RenameReference(rename.OldFullPath,rename.FullPath))Changed();
-            if(e.ChangeType==WatcherChangeTypes.Created&&Config.SortNewDesktop&&desktop)
+            if(e.ChangeType==WatcherChangeTypes.Created&&Config.SortNewDesktop&&desktop&&Profile.ReplacementSource(e.FullPath)==null)
                 incoming.Add(e.FullPath);
             QueueSync();
         });
@@ -281,25 +317,38 @@ internal sealed partial class Manager: IDisposable {
         folderChanges.Clear();
         SyncVirtual();Settings?.RefreshCounts();
     }
-    readonly HashSet<nint> handles=new();
-    void Layer(){
-        if(host==0||Hidden||Paused)return;
-        LayerIcons();
-        handles.Clear();
-        foreach(var win in Windows)if(win.Hwnd!=0)handles.Add(win.Hwnd);
-        foreach(var w in Windows){
-            if(w.IsBusy)continue;
-            if(!w.IsVisible){w.Show();w.Place();handles.Add(w.Hwnd);}
-            if(Native.IsIconic(w.Hwnd))Native.ShowWindow(w.Hwnd,4);
-            Native.FloatAbove(w.Hwnd,iconTop!=0?iconTop:host,handles);
-        }
+    readonly List<nint> band=new();
+    bool layering;
+    bool Layer(){
+        if(host==0||Hidden||Paused||quitting||layerRetry.IsEnabled||layering)return false;
+        layering=true;
+        try{
+            band.Clear();
+            foreach(var w in Windows){
+                if(w.IsBusy)continue;
+                if(!w.IsVisible){w.Show();w.Place();}
+                if(Native.IsIconic(w.Hwnd))Native.ShowWindow(w.Hwnd,4);
+                band.Add(w.Hwnd);
+            }
+            if(!fallback)foreach(var icon in loose.Values){
+                if(!icon.IsVisible)icon.Show();
+                if(Native.IsIconic(icon.Hwnd))Native.ShowWindow(icon.Hwnd,4);
+                band.Add(icon.Hwnd);
+            }
+            if(!Native.ArrangeDesktop(host,band,out var error)){
+                if(!fallback&&(loose.Count!=0||Complete||snapshot!=null&&Config.HideGroupedIcons&&GroupedPaths().Count>0))
+                    HandleLayerFailure(error);
+                return false;
+            }
+            layerAttempts=0;
+            return !fallback;
+        }finally{layering=false;}
     }
     void Poll(){
         if(exit?.WaitOne(0)==true){Quit();return;}
         if(wake?.WaitOne(0)==true)ShowSettings();
         if(++pollCount%4==0){
             ReleaseParked();
-            CheckIcons();
             bool conflict=Native.Tencent;
             if(conflict&&!Conflict&&!Paused)Pause();
             if(conflict!=Conflict){Conflict=conflict;Settings?.Reload();}
@@ -311,21 +360,21 @@ internal sealed partial class Manager: IDisposable {
             RestoreIcons();
             if(host!=0)QueueSync();
             if(host==0)foreach(var w in Windows)w.Hide();
-        }
+        }else CheckIcons();
         Layer();
     }
     internal void Toggle(){
         if(Paused){ShowSettings();return;}
         if(!Hidden&&!RestoreIcons())return;
-        Hidden=!Hidden;
+        FinishStartup();Hidden=!Hidden;
         if(Hidden)foreach(var w in Windows)w.Hide();else {Layer();SyncVirtual();}
         Settings?.Reload();
     }
     internal void Pause(){
         Conflict=Native.Tencent;
-        if(Paused&&Conflict){Warn("请先从腾讯桌面整理的托盘菜单退出，再点击恢复。也可直接使用独立测试程序。");return;}
+        if(Paused&&Conflict){Warn("请先从腾讯桌面整理的托盘菜单退出，再点击恢复。");return;}
         if(!Paused&&!RestoreIcons()){Warn("图标尚未恢复，保留现有格子。请检查桌面右键的“查看”菜单。");return;}
-        Hidden=false;Paused=!Paused;Rebuild();Settings?.Reload();
+        FinishStartup();Hidden=false;Paused=!Paused;Rebuild();Settings?.Reload();
     }
     internal void Arrange(){
         var all=Files.Desktop(false);var next=System.Text.Json.JsonSerializer.Deserialize<Profile>(System.Text.Json.JsonSerializer.Serialize(Config))!;
@@ -338,8 +387,9 @@ internal sealed partial class Manager: IDisposable {
         LoadLayout(Store.Read(Store.Last));
     }
     internal void LoadLayout(Profile next){
+        next.RepairShortcutReferences();
         TileFiles.AdoptLegacy(next);
-        next.DesktopMenu=Config.DesktopMenu;next.HideGroupedIcons=Config.HideGroupedIcons;
+        next.HideGroupedIcons=Config.HideGroupedIcons;
         Config=next;RegisterKey();Commit();
     }
     void Commit(){Changed();Rebuild();Settings?.Reload();}
@@ -363,10 +413,12 @@ internal sealed partial class Manager: IDisposable {
         Commit();
     }
     internal void Rename(Tile t){
+        if(t.Locked)return;
         var title=InputName(Settings,"重命名格子",t.Title,"只修改格子名称，不会更改文件夹路径。");
         if(title!=null)Rename(t,title);
     }
     internal void Rename(Tile t,string title){
+        if(t.Locked)return;
         title=title.Trim();
         if(string.IsNullOrEmpty(title)||t.Title==title)return;
         t.Title=title;Changed();Windows.FirstOrDefault(w=>w.Tile==t)?.StyleChanged();Settings?.Reload();
@@ -432,10 +484,10 @@ internal sealed partial class Manager: IDisposable {
         Application.Current.Shutdown();
     }
     public void Dispose(){
-        SaveLayout();quitting=true;poll.Stop();save.Stop();StopWatch();RestoreIcons();lease.Dispose();
+        SaveLayout();quitting=true;startupLimit.Stop();layerRetry.Stop();poll.Stop();save.Stop();StopWatch();RestoreIcons();lease.Dispose();
         if(!Preview)Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplayChange;
         if(channel!=null){Native.UnregisterHotKey(channel.Handle,87);channel.Dispose();}
-        if(!Preview)try{Native.Menu(false);}catch(Exception e){Store.Log(e);}
+        if(!Preview)try{Native.RemoveLegacyMenu();}catch(Exception e){Store.Log(e);}
         Flush();
     }
 }

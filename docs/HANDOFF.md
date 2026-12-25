@@ -1,12 +1,26 @@
-# 栖格桌面 0.4.2 · 换电脑接手
+# 栖格桌面 · 换电脑接手
+
+## 当前版本 0.4.7
+
+从 [GitHub Releases](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.4.7) 下载 `QiGeDesktop-0.4.7-Setup-x64.exe` 或 `QiGeDesktop-0.4.7-win-x64.zip`。发布附件使用英文文件名，本地构建使用中文文件名。校验值见同一页的 `SHA256SUMS.txt`。
+
+继续开发请阅读[开发说明](DEVELOPMENT.md)和[实机验收](TESTING.md)。已有 0.4.5 或 0.4.6 精简版可直接覆盖安装到原目录，无需卸载。启动后运行 `.\tests\verify.ps1`，再用真实桌面和当前交互壁纸分别验证分组、图标去重和右键菜单。切勿将本机配置、日志或含个人文件名的截图上传。
+
+本版重点检查旧布局启动时的显示顺序。已有桌面项目入格且启用去重时，先保留系统图标，接管成功后再显示格子。若准备超时，格子和系统图标可同时出现。请分别核对关闭去重、无桌面项目、显示器切换和保护进程异常时的表现。
+
+升级后也可按[测试说明](TESTING.md)复查 0.4.6 的窄屏下拉列表、导入布局后的两项延时和毛玻璃圆角。
+
+换盘或重装时，保持“同时删除本机布局和设置”未勾选。同一账户的安装版与便携版共享布局，勾选后两者都会失去原有分组和设置。需要迁移时，先将布局[导出到数据目录之外](USAGE.md#备份和移除)。如果卸载因图标尚未恢复而中止，请按[恢复步骤](DEVELOPMENT.md#调试与恢复)处理后再试。
+
+## 0.4.2 历史发布包
 
 [下载 v0.4.2](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.4.2) · [实机壁纸测试与记录表](HOME-TEST.md) · [使用说明](USAGE.md) · [开发说明](DEVELOPMENT.md) · [测试记录](TESTING.md)
 
-**回家先验证壁纸。** 推荐先使用默认布局和一个临时桌面文件。整个过程不需要开发环境。原电脑的格子布局、文件和快捷方式没有随程序上传。
+以下步骤仅用于复现 0.4.2 的行为。建议先使用默认布局和一个临时桌面文件验证壁纸。安装包和便携包均不包含个人布局、桌面文件或快捷方式。
 
 ## 1. 安装和第一次启动
 
-1. 在 Windows 11 x64 电脑上登录有仓库访问权限的 GitHub 账号。打开上方发布页，展开 **Assets**。若显示 404，先核对当前账号能否打开[私有仓库](https://github.com/ruoyuguize/QiGeDesktop)。
+1. 在 Windows 11 x64 电脑上打开上方的 0.4.2 发布页，展开 **Assets**。
 2. 下载下表的安装版或便携版，二选一即可。GitHub 自动提供的 `Source code` 是源码。运行成品无需另装 SDK、Node.js 或 Git。
 3. 正常退出腾讯桌面整理。若这台电脑装过 0.4.1 完整安装版，先导出布局，再从“设置 → 应用 → 已安装的应用”卸载旧版。正在运行的便携版可右键格子退出。
 4. 安装版可选择 `D:\QiGeDesktop` 或其他有写入权限的空文件夹，自选是否创建桌面快捷方式。安装完点“完成”。便携版要把压缩包完整解压到单独目录，双击其中的 `栖格桌面.exe`。
@@ -68,32 +82,6 @@ if (!$checked) { throw '当前目录没有匹配的 v0.4.2 发布包。' }
 | 正常退出后系统图标仍异常 | 检查桌面右键“查看 → 显示桌面图标”。需要排查上次异常退出时，按[开发说明的恢复步骤](DEVELOPMENT.md#调试与恢复)处理，勿手工删除恢复标记 |
 | 任务管理器中有两个栖格进程 | 启用图标保护后会有主进程和恢复进程。通过格子右键正常退出，不要单独结束保护进程 |
 
-## 5. 继续开发
+## 继续开发
 
-使用 PowerShell 7、Git 和 .NET 10 x64 SDK。当前验证过的 SDK 为 10.0.405，默认发布目标为 `net48`。首次构建需要访问 NuGet，制作安装包还会下载并核对 Inno Setup 和简体中文语言文件。仅运行成品不需要这些工具。
-
-在准备放置源码的父目录运行下面的命令。源码目录要与安装目录分开。已有仓库时先检查 `git status`，保留正在进行的修改。复现家里试用的版本可从标签建立新分支。
-
-```powershell
-git clone https://github.com/ruoyuguize/QiGeDesktop.git
-Set-Location .\QiGeDesktop
-git switch -c home-test-042 v0.4.2
-git status --short --branch
-dotnet --list-sdks
-.\build.ps1 -Installer -Zip
-.\tests\verify.ps1
-```
-
-- 精简程序在 `.build\compact\栖格桌面`，安装包在 `dist`，便携 ZIP 在仓库根目录。仅调试时可以运行 `.\build.ps1`，省去安装包编译。
-- `.build\qa\verification.txt` 末行应为 `failures=0`。开发机两块屏幕共 115 项，单屏数量会不同。运行时让测试窗口保持可见。安装测试 `.\tests\installer.ps1` 会安装并卸载独立测试应用，真实桌面切换测试另见[测试说明](TESTING.md)。
-- 两个常见入口是 [VirtualDesktop.cs](../src/VirtualDesktop.cs) 的桌面替换和窗口层级，以及 [TileWindow.cs](../src/TileWindow.cs) 的命中、收起和拖动。进一步定位见[开发说明](DEVELOPMENT.md)。
-- 继续保持文件原位、图标可恢复、空白区直达壁纸三个约束。不要引入全屏透明窗口或全局鼠标钩子。新增检查优先放入 `Checks.cs` 或 `WallpaperChecks.cs`。不要提交个人布局、日志和包含真实文件名的截图。
-
-### 给下一次开发会话的说明
-
-```text
-当前基线为私有仓库 ruoyuguize/QiGeDesktop 的 v0.4.2。先看 git status、docs/HANDOFF.md、docs/HOME-TEST.md 和 docs/TESTING.md。
-首要目标是在格子可见、桌面文件已入格、去重开启的情况下保留 Wallpaper Engine 的空白区交互。
-请先按我的实机反馈复现，再区分格子窗口、未分组图标窗口和壁纸自身的问题。
-保留虚拟分组、独立小窗口、正常退出和异常恢复。修改后重新构建并运行独立测试，分别报告模拟和真实壁纸结果。
-```
+当前版本以本页开头的说明为准。0.4.2 的安装包和下载链接仅用于历史复现。0.4.3 起不再安装独立壁纸测试程序，也不再添加系统桌面背景菜单。

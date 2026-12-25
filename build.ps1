@@ -1,9 +1,10 @@
-﻿param([string]$Sdk, [switch]$CompileOnly, [switch]$SkipRuntime, [switch]$Zip, [switch]$Stage, [switch]$Installer, [switch]$FullRuntime)
+param([string]$Sdk, [switch]$CompileOnly, [switch]$SkipRuntime, [switch]$Zip, [switch]$Stage, [switch]$Installer, [switch]$FullRuntime)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 if (!$Sdk) {
     $cached=Join-Path ([IO.Path]::GetTempPath()) 'deskgrid-sdk-10.0.405-x64'
-    if (Test-Path -LiteralPath "$cached\dotnet.exe") {$Sdk=$cached}
+    if (Test-Path -LiteralPath "$PSScriptRoot\.build\dotnet\dotnet.exe") {$Sdk=Join-Path $PSScriptRoot '.build\dotnet'}
+    elseif (Test-Path -LiteralPath "$cached\dotnet.exe") {$Sdk=$cached}
     else { $Sdk=Split-Path -Parent (Get-Command dotnet -ErrorAction Stop).Source }
 }
 $env:DOTNET_ROOT=$Sdk
@@ -26,9 +27,7 @@ if($CompileOnly){
 }
 & $exe publish src/QiGe.csproj -c Release --nologo -o $dest $target -p:DebugType=None -p:DebugSymbols=false
 if ($LASTEXITCODE) {throw 'publish failed'}
-Copy-Item -LiteralPath "$dest\栖格桌面.exe" -Destination "$dest\壁纸交互测试.exe" -Force
 if (!$FullRuntime) {
-  Copy-Item -LiteralPath "$dest\栖格桌面.exe.config" -Destination "$dest\壁纸交互测试.exe.config" -Force
   $notices=Get-Content -Raw -LiteralPath 'installer\dependencies.txt'
   $assets=Get-Content -LiteralPath 'src\obj\project.assets.json' -Raw|ConvertFrom-Json -AsHashtable
   $seen=@{}
@@ -52,7 +51,11 @@ if (!$FullRuntime) {
   }
   foreach ($f in @('LICENSE.txt','ThirdPartyNotices.txt')) { Copy-Item -LiteralPath (Join-Path $Sdk $f) -Destination $runtime -Force }
 }
-if(Test-Path -LiteralPath 'wallpaper') {Copy-Item -LiteralPath 'wallpaper' -Destination $dest -Force -Recurse}
+# A previous staging directory can still contain the retired lab.
+foreach ($name in '壁纸交互测试.exe','壁纸交互测试.exe.config') {
+    $retired=Join-Path $dest $name
+    if (Test-Path -LiteralPath $retired -PathType Leaf) {Remove-Item -LiteralPath $retired}
+}
 Copy-Item -LiteralPath 'docs\USAGE.md' -Destination (Join-Path $dest '使用说明.txt') -Force
 if($Zip) {
     $version=([xml](Get-Content -LiteralPath 'src\QiGe.csproj' -Raw)).Project.PropertyGroup.Version

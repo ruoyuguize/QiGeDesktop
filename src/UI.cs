@@ -74,9 +74,10 @@ internal static class UI {
         b.MouseEnter+=(_,_)=>b.Background=B("#38FFFFFF");b.MouseLeave+=(_,_)=>b.Background=B("#0AFFFFFF");
         System.Windows.Automation.AutomationProperties.SetName(b,tip);return b;
     }
-    // Scope the scrollbar to tile content. The full thumb stays easy to grab
-    // while only its central stroke changes width on hover and drag.
-    internal static readonly ControlTemplate TileScrollTemplate=(ControlTemplate)XamlReader.Parse("""
+    // Leave the tile resize grip free. Settings panels can use the full track.
+    internal static readonly ControlTemplate TileScrollTemplate=VerticalScroll("0,3,2,22","格子滚动条");
+    internal static readonly ControlTemplate SettingsScrollTemplate=VerticalScroll("0,3,2,3","设置滚动条");
+    static ControlTemplate VerticalScroll(string margin,string name)=>(ControlTemplate)XamlReader.Parse($$$"""
       <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="ScrollViewer">
         <Grid Background="Transparent" SnapsToDevicePixels="True">
@@ -88,9 +89,9 @@ internal static class UI {
               Margin="{TemplateBinding Padding}" Content="{TemplateBinding Content}"
               CanContentScroll="{TemplateBinding CanContentScroll}"/>
           <ScrollBar x:Name="PART_VerticalScrollBar" Grid.Column="1" Width="12" MinWidth="0" MinHeight="0"
-              OverridesDefaultStyle="True" Margin="0,3,2,22"
+              OverridesDefaultStyle="True" Margin="{{{margin}}}"
               Orientation="Vertical" Focusable="False" Background="Transparent"
-              Foreground="{TemplateBinding Foreground}" AutomationProperties.Name="格子滚动条"
+              Foreground="{TemplateBinding Foreground}" AutomationProperties.Name="{{{name}}}"
               Minimum="0" Maximum="{TemplateBinding ScrollableHeight}"
               ViewportSize="{TemplateBinding ViewportHeight}" Value="{TemplateBinding VerticalOffset}"
               Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}">
@@ -204,13 +205,62 @@ internal static class UI {
         c.Click+=(_,_)=>{try{changed(c.IsChecked==true);}catch(Exception e){c.IsChecked=c.IsChecked!=true;Warn(e.Message);}};
         return c;
     }
-    public static MenuItem MI(string label,Action click,bool? check=null){
-        var m=new MenuItem{Header=label,FontFamily=Cn,FontSize=13.5,Padding=M(6,5,10,5)};
-        m.Click+=(_,_)=>Run(click);if(check.HasValue)m.IsChecked=check.Value;return m;
+    // Tile menus only. File items retain their native Shell menus.
+    static readonly ControlTemplate ContextTemplate=(ControlTemplate)XamlReader.Parse("""
+      <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="ContextMenu">
+        <Border Background="#FBF6FAFC" CornerRadius="13" Padding="6" BorderThickness="1" BorderBrush="#A9C4CE">
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="True">
+            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+          </ScrollViewer>
+        </Border>
+      </ControlTemplate>
+    """);
+    static readonly ControlTemplate ActionTemplate=(ControlTemplate)XamlReader.Parse("""
+      <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="MenuItem">
+        <Grid>
+          <Border x:Name="row" Background="Transparent" CornerRadius="7" Padding="10,6">
+            <Grid MinHeight="21">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="21"/><ColumnDefinition Width="*"/><ColumnDefinition Width="23"/>
+              </Grid.ColumnDefinitions>
+              <ContentPresenter ContentSource="Icon" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+              <ContentPresenter Grid.Column="1" ContentSource="Header" Margin="9,0,12,0" VerticalAlignment="Center"/>
+              <Path x:Name="tick" Grid.Column="2" Stroke="#047C70" StrokeThickness="1.8" Data="M 0,5 L 4,9 L 12,0"
+                    Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+              <Path x:Name="more" Grid.Column="2" Stroke="#4A697A" StrokeThickness="1.5" Data="M 0,0 L 5,5 L 0,10"
+                    Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+            </Grid>
+          </Border>
+          <Popup x:Name="PART_Popup" IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}"
+                 Placement="Right" PlacementTarget="{Binding ElementName=row}" AllowsTransparency="True" Focusable="False">
+            <Border MinWidth="166" Background="#FBF6FAFC" BorderBrush="#A9C4CE" BorderThickness="1" CornerRadius="12" Padding="5">
+              <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+            </Border>
+          </Popup>
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="HasItems" Value="True"><Setter TargetName="more" Property="Visibility" Value="Visible"/></Trigger>
+          <Trigger Property="IsChecked" Value="True"><Setter TargetName="tick" Property="Visibility" Value="Visible"/></Trigger>
+          <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="row" Property="Background" Value="#D9EFEF"/></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="row" Property="Opacity" Value=".48"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    """);
+    public static MenuItem MI(string glyph,string label,Action click,bool? check=null,bool danger=false){
+        var item=new MenuItem{Header=label,Template=ActionTemplate,FontFamily=Cn,FontSize=13.5,
+            Foreground=B(danger?"#B63443":Ink),Icon=Glyph(glyph,15,danger?"#B63443":Accent)};
+        if(check.HasValue)item.IsChecked=check.Value;
+        item.Click+=(sender,e)=>{if(e.OriginalSource==sender)Run(click);};
+        return item;
     }
+    public static Separator Divider()=>new(){Margin=M(9,4,9,4),Height=1,Background=B("#D5E2E9")};
     public static ContextMenu MenuOf(params object[] items){
-        var m=new ContextMenu {FontFamily=Cn,Padding=new Thickness(4),MinWidth=184};
-        foreach(var o in items)m.Items.Add(o);return m;
+        var m=new ContextMenu{FontFamily=Cn,MinWidth=218,Background=Brushes.Transparent,
+            Template=ContextTemplate,UseLayoutRounding=true,SnapsToDevicePixels=true};
+        foreach(var o in items)m.Items.Add(o);
+        return m;
     }
     public static void Warn(string s)=>MessageBox.Show(s,"栖格桌面",MessageBoxButton.OK,MessageBoxImage.Information);
     public static void Run(Action a){try{a();}catch(Exception e){Store.Log(e);Warn(e.Message);}}

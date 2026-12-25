@@ -1,6 +1,6 @@
 namespace QiGe;
 
-internal sealed class Settings : Window {
+internal sealed partial class Settings : Window {
     readonly Manager m;
     Profile C=>m.Config;
     readonly StackPanel nav=new(),body=new();
@@ -8,67 +8,114 @@ internal sealed class Settings : Window {
     readonly TextBlock status=Txt("",12,Accent,true);
     readonly TextBlock heading=Txt("",24,Ink,true);
     internal const int StylePage=6;
-    readonly string[] names={"桌面概览","格子与图标","壁纸交互","启动与菜单","查找文件","备份与恢复","格子外观"};
+    readonly string[] names={"桌面概览","格子与图标","壁纸交互","启动设置","查找文件","备份与恢复","格子外观"};
     readonly string[] icons={"\uE80F","\uECA5","\uE91B","\uE713","\uE721","\uE777","\uE790"};
     Tile? styling;
     int page;
+    bool shortWindow;
+    Action? updatePreview;
     CancellationTokenSource? search;
     public Settings(Manager manager){
-        m=manager;Base(this,"栖格桌面  /  设置中心",914,676);MinWidth=804;MinHeight=568;
-        var root=new DockPanel{Background=B(BackgroundColor)};
+        m=manager;
+        var area=SystemParameters.WorkArea;
+        MinWidth=720;MinHeight=480;
+        Base(this,"栖格桌面  /  设置中心",Math.Min(968,area.Width),Math.Min(704,area.Height));
+        var root=new DockPanel();Glass.Apply(this,root);
         var logo=new Image {Source=BitmapDecoder.Create(new Uri("pack://application:,,,/qige.ico"),BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames.OrderByDescending(f=>f.PixelWidth).First(),Width=40,Height=40};
         RenderOptions.SetBitmapScalingMode(logo,BitmapScalingMode.HighQuality);
         var side=new DockPanel{LastChildFill=true,Width=194,Margin=new Thickness(0)};
-        var brand=Row(logo,Stack(Txt("栖格桌面",18,Ink,true),Txt("设置中心    0.4",11.5,Muted)).Gap(left:12)).Gap(24,22,22);
+        var brand=Row(logo,Stack(Txt("栖格桌面",18,Ink,true),Txt("设置中心    0.4.7",11.5,Muted)).Gap(left:12)).Gap(24,22,22);
         DockPanel.SetDock(brand,Dock.Top);side.Children.Add(brand);
         var close=Btn("退出并还原桌面",m.Quit).Gap(bottom:20,left:15,right:15);
         close.HorizontalContentAlignment=HorizontalAlignment.Center;
-        var bot=Stack(Txt("右键格子可再次打开设置",11,Muted).Gap(bottom:12,left:22),close);
+        const string repo="https://github.com/ruoyuguize/QiGeDesktop";
+        var github=Btn("GitHub 项目主页",()=>Native.Open(repo));
+        github.ToolTip=repo;
+        github.Content=Row(Glyph("\uE8A7",14,Accent),Txt("GitHub 项目主页",13,Ink).Gap(left:9));
+        github.Background=B("#75FFFFFF");github.BorderBrush=B("#A0FFFFFF");
+        System.Windows.Automation.AutomationProperties.SetName(github,"打开 GitHub 项目主页");
+        var bot=Stack(github.Gap(bottom:9,left:15,right:15),close);
         DockPanel.SetDock(bot,Dock.Bottom);side.Children.Add(bot);
-        side.Children.Add(nav);var box=Box(side,"#FCFEFF",0,0);
+        side.Children.Add(Scroller(nav));var box=Box(side,"#77FFFFFF",0,0,"#99FFFFFF");
         DockPanel.SetDock(box,Dock.Left);root.Children.Add(box);
         var content=new DockPanel{Margin=M(30,24,30,16)};
-        var top=Docked(heading,status).Gap(bottom:19);
+        var badge=Box(Row(new System.Windows.Shapes.Ellipse{Width=7,Height=7,Fill=B(Accent)},status.Gap(left:8)),"#A9FFFFFF",16,0,"#ACFFFFFF");
+        badge.Padding=M(12,6,12,6);badge.VerticalAlignment=VerticalAlignment.Center;
+        var top=Docked(heading,badge).Gap(bottom:19);
         DockPanel.SetDock(top,Dock.Top);content.Children.Add(top);
-        pane=new ScrollViewer{Content=body,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=M(0,0,6,0)};
+        pane=Scroller(body);pane.Padding=M(0,0,6,0);
+        root.SizeChanged+=(_,_)=>{
+            bool compact=root.ActualWidth<850;
+            side.Width=compact?180:194;
+            shortWindow=root.ActualHeight<550;
+            brand.Margin=shortWindow?M(16,12,10,10):compact?M(16,18,10,16):M(22,24,22,22);
+            close.Gap(bottom:shortWindow?10:20,left:15,right:15);
+            LayoutNavigation();
+            content.Margin=compact?M(18,16,12,10):M(30,24,30,16);
+        };
         content.Children.Add(pane);root.Children.Add(content);Content=root;
+        DpiChanged+=(_,_)=>Dispatcher.BeginInvoke(()=>updatePreview?.Invoke());
         Closed+=(_,_)=>search?.Cancel();
         Go(0);
     }
+    void LayoutNavigation(){
+        double padding=shortWindow?6:12;
+        foreach(Button item in nav.Children){
+            item.Padding=M(14,padding,8,padding);
+            item.Gap(bottom:shortWindow?3:6,left:12,right:12);
+        }
+    }
+    internal void RefreshStatus(){
+        status.Text=m.Preview?"独立演示":m.Conflict?"等待退出腾讯桌面整理":m.Paused?"已暂停":m.Hidden?"格子已隐藏":
+            m.Complete?"虚拟分组":m.Starting?"正在准备图标":"保留原生图标";
+        status.Foreground=B(m.Paused?"#976220":Accent);
+    }
     internal void Reload()=>Go(page,styling);
-    internal void RefreshCounts(){if(page==0||page==1)Reload();}
+    internal void RefreshCounts(){if(page==0||page==1||page==2)Reload();}
     internal void Go(int idx,Tile? tile=null){
         styling=tile!=null&&C.Tiles.Contains(tile)?tile:null;
+        updatePreview=null;
         search?.Cancel();page=idx;nav.Children.Clear();body.Children.Clear();
         foreach(int i in new[]{0,1,StylePage,2,3,4,5}){
             int id=i;var active=i==page;
-            var item=Btn("",()=>Go(id));item.Padding=M(14,12,8,12);
-            item.BorderThickness=new(0);item.Background=B(active?"#D9F0ED":"Transparent");
+            var item=Btn("",()=>Go(id));
+            item.BorderThickness=new(0);item.Background=B(active?"#E9FFFFFF":"Transparent");
             item.Content=Row(Glyph(icons[i],16,active?Accent:Muted),Txt(names[i],14,active?Accent:Ink,active).Gap(left:13));
             item.HorizontalContentAlignment=HorizontalAlignment.Left;item.ToolTip=names[i];
-            nav.Children.Add(item.Gap(bottom:6,left:12,right:12));
+            nav.Children.Add(item);
         }
+        LayoutNavigation();
         heading.Text=names[idx];
-        status.Text=m.Preview?"独立演示":m.Conflict?"等待退出腾讯桌面整理":m.Paused?"已暂停":m.Complete?"虚拟分组":m.Hidden?"格子已隐藏":"保留原生图标";
-        status.Foreground=B(m.Paused?"#976220":Accent);
+        RefreshStatus();
         switch(idx){case 0:Home();break;case 1:Groups();break;case 2:Interaction();break;case 3:SystemOptions();break;case 4:Find();break;case StylePage:Appearance();break;default:Backup();break;}
         pane.ScrollToTop();
     }
     void Add(FrameworkElement el,double gap=12){body.Children.Add(el.Gap(bottom:gap));}
     void Section(string s)=>Add(Txt(s,15,Ink,true).Gap(6),9);
-    Border Card(UIElement el)=>Box(el,"White",12,17,"#DBE6EC");
+    Border Card(UIElement el)=>Box(el,"#B9FFFFFF",15,17,"#E7FFFFFF");
     static FrameworkElement Info(string title,string sub)=>Stack(Txt(title,14.5,Ink,true),Txt(sub,12,Muted).Gap(5)).Gap(right:12);
-    void ActionRow(string title,string sub,FrameworkElement action)=>Add(Card(Docked(Info(title,sub),action)),9);
+    void ActionRow(string title,string sub,FrameworkElement action){
+        if(action is ComboBox)System.Windows.Automation.AutomationProperties.SetName(action,title);
+        Add(Card(Docked(Info(title,sub),action)),9);
+    }
     void ToggleRow(string title,string sub,bool val,Action<bool> change)=>ActionRow(title,sub,Switch(title,val,change));
     static StackPanel Actions(params Button[] buttons){
         foreach(var b in buttons)b.Gap(right:8);return Row(buttons);
     }
     void Home(){
-        var welcome=Stack(Txt(m.Conflict?"等待退出腾讯桌面整理":m.Paused?"桌面整理已暂停":"虚拟格子",20,"White",true),
-            Txt(m.Conflict?"退出腾讯桌面整理后，点击下方的恢复整理。":"拖入只改变分组，原路径不变。拖回桌面空白处解除分组。单击标题改名。",13,"#D5E6F0").Gap(9,18),
-            Actions(Btn("打开壁纸交互测试",()=>Native.Launch("--lab"),true),Btn(m.Paused?"恢复整理":"暂停并还原图标",m.Pause)));
-        var banner=Box(welcome,"#173850",15,21);
-        banner.Background=new LinearGradientBrush(B("#17334F").Color,B("#18515C").Color,20);Add(banner,17);
+        int grouped=C.Tiles.Where(t=>!t.Mapped).Sum(t=>TileFiles.Visible(t).Length);
+        var lead=m.Conflict?"等待退出腾讯桌面整理":m.Paused?"桌面整理已暂停":m.Hidden?"格子已隐藏":
+            grouped>0?$"已分组 {grouped} 个项目":"把常用项目拖入格子";
+        var hint=m.Conflict?"退出腾讯桌面整理后，点击恢复整理。":m.Paused?"原生桌面图标已恢复。":
+            "文件保留在原位置。拖回桌面空白处即可解除分组。";
+        var welcome=Docked(Stack(Txt(lead,22,"White",true),Txt(hint,13,"#DEF6F7").Gap(9)),
+            Btn(m.Paused?"恢复整理":m.Hidden?"显示格子":"暂停整理",m.Hidden?m.Toggle:m.Pause));
+        var banner=Box(welcome,"#173850",18,24,"#99FFFFFF");
+        banner.Background=new LinearGradientBrush{
+            StartPoint=new(0,.1),EndPoint=new(1,.85),
+            GradientStops=new(){new(B("#F21D3955").Color,0),new(B("#EE19596B").Color,.6),new(B("#E91A776D").Color,1)}
+        };
+        Add(banner,21);
         var counts=Docked(Txt("我的格子   "+C.Tiles.Count,16,Ink,true),Actions(Btn("格子外观",()=>Go(StylePage)),Btn("管理格子",()=>Go(1)),Btn("新建格子",()=>m.Create(false),true)));Add(counts);
         var tiles=new UniformGrid{Columns=2};
         foreach(var t in C.Tiles.Take(4)){
@@ -76,7 +123,7 @@ internal sealed class Settings : Window {
             badge.VerticalAlignment=VerticalAlignment.Center;
             var text=Txt(t.Title,14,Ink,true);text.TextWrapping=TextWrapping.NoWrap;text.TextTrimming=TextTrimming.CharacterEllipsis;
             var detail=new DockPanel();DockPanel.SetDock(badge,Dock.Left);detail.Children.Add(badge);
-            detail.Children.Add(Stack(text,Txt((t.Mapped?"目录映射":m.Paths(t,out _).Length+" 个项目")+"    "+(t.Folded?"已收起":"展开"),12,Muted).Gap(4)).Gap(left:12));
+            detail.Children.Add(Stack(text,Txt((t.Mapped?"目录映射":m.Paths(t,out _).Length+" 个项目")+"    "+(t.Locked?"已锁定":t.Folded?"已收起":"已展开"),12,Muted).Gap(4)).Gap(left:12));
             var card=Card(detail).Gap(bottom:8,right:7);
             card.Cursor=Cursors.Hand;card.ToolTip="修改这个格子的外观";
             card.MouseLeftButtonUp+=(_,_)=>Go(StylePage,t);
@@ -84,7 +131,7 @@ internal sealed class Settings : Window {
         }
         if(C.Tiles.Count>0)Add(tiles,6);
         ActionRow("一键整理","按格子规则进行分类，先预览再应用。仅添加引用，不移动文件。",Btn("预览分类",m.Arrange));
-        ToggleRow("隐藏桌面上的重复图标",m.IconWarning??"有桌面项目入格时，未分组图标在原位独立显示。关闭后保留系统图标。",C.HideGroupedIcons&&m.IconWarning==null,m.GroupIcons);
+        ToggleRow("隐藏桌面上的重复图标",m.IconWarning??"已入格项目只在格子内显示。需要全部原生图标时，请关闭此项。",C.HideGroupedIcons,m.GroupIcons);
     }
     void Groups(){
         ToggleRow("拖动格子自动对齐","靠近其他格子的边缘、中心线或屏幕边缘时吸附。按住 Alt 可自由移动。",C.SnapTiles,on=>{C.SnapTiles=on;m.Changed();});
@@ -103,24 +150,28 @@ internal sealed class Settings : Window {
                 var s=InputName(this,t.Title+" 的分类规则",t.Rules,"用逗号分隔。可输入 *.pdf、*.lnk、项目* 或 文件夹。留空后仅手动添加。");
                 if(s!=null){t.Rules=s;m.Changed();Reload();}
             }),Btn("移除",()=>m.Remove(t)));
+            var rename=(Button)ops.Children[1];
+            rename.IsEnabled=!t.Locked;
+            if(t.Locked)sub="已锁定，解锁后可改名    "+sub;
             ActionRow(t.Title,sub,ops);
         }
     }
     void Apply(){m.Changed();foreach(var w in m.Windows)w.Refresh();}
-    ComboBox Choice(string[] labels,int index,Action<int> change){
-        var combo=new ComboBox{ItemsSource=labels,SelectedIndex=Math.Max(0,index),Padding=new Thickness(8,5,8,5),MinWidth=84,VerticalAlignment=VerticalAlignment.Center};
-        combo.SelectionChanged+=(_,_)=>{if(combo.SelectedIndex>=0)Run(()=>change(combo.SelectedIndex));};return combo.Gap(left:8);
-    }
     void Appearance(){
         Tile? target=styling;
         var selector=Choice(new[]{"全部格子"}.Concat(C.Tiles.Select(t=>t.Title)).ToArray(),
             target==null?0:C.Tiles.IndexOf(target)+1,i=>Go(StylePage,i==0?null:C.Tiles[i-1]));
-        selector.Width=183;
+        selector.Width=188;
+        selector.ToolTip=target?.Title??"全部格子";
+        var itemStyle=new Style(typeof(ComboBoxItem),selector.ItemContainerStyle);
+        itemStyle.Setters.Add(new Setter(ToolTipProperty,new System.Windows.Data.Binding()));
+        selector.ItemContainerStyle=itemStyle;
         System.Windows.Automation.AutomationProperties.SetName(selector,"选择格子");
         string ColorValue()=>target==null?C.ColorHex??Tones[0]:C.ColorOf(target);
         int OpacityValue()=>target==null?C.Opacity:C.OpacityOf(target);
+        bool FrostedValue()=>target==null?C.Frosted:C.FrostedOf(target);
         int RadiusValue()=>target==null?C.Radius:C.RadiusOf(target);
-        Add(Docked(Txt(target==null?"调整任意一项，将同步所有格子的这一项。":"仅修改所选格子，拖动时立即预览。",13,Muted),selector));
+        Add(Docked(Txt(target==null?"更改的选项会应用到所有格子。":"仅修改所选格子，拖动时立即预览。",13,Muted),selector));
         var title=Txt(target?.Title??"常用工具",15,"White",true);
         title.TextAlignment=TextAlignment.Center;title.TextWrapping=TextWrapping.NoWrap;title.TextTrimming=TextTrimming.CharacterEllipsis;
         var dots=Glyph("\uE712",14,"White");dots.HorizontalAlignment=HorizontalAlignment.Right;
@@ -131,46 +182,70 @@ internal sealed class Settings : Window {
             var icon=Box(Glyph(glyph,19,Ink),col,8,8);mock.Children.Add(icon.Gap(left:14,right:14));
         }
         mock.HorizontalAlignment=HorizontalAlignment.Center;
-        var sample=Box(Stack(bar,mock.Gap(9)),"Transparent",12,0,"#66FFFFFF");
+        var sample=Box(Stack(bar,mock.Gap(9)),"Transparent",12,0);
         sample.Width=302;sample.Height=102;sample.Padding=M(15,4,15,10);
         var art=new Grid{Height=144};
-        art.Background=new LinearGradientBrush(B("#143A55").Color,B("#6CC1B3").Color,25);
+        var scenery=new Grid();
+        art.Children.Add(scenery);
+        scenery.Background=new LinearGradientBrush(B("#143A55").Color,B("#6CC1B3").Color,25);
         var sun=new System.Windows.Shapes.Ellipse{Fill=B("#FBE4AB"),Width=56,Height=56,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top,Margin=M(0,17,46,0)};
-        art.Children.Add(sun);
+        scenery.Children.Add(sun);
         foreach(var (path,fill) in new[]{("M0 79 Q80 12 188 65 T407 66 T660 45 V144 H0Z","#548BA1"),
             ("M0 69 Q114 45 221 100 T421 101 T660 80 V144 H0Z","#285978"),
             ("M0 96 Q72 83 176 124 T457 117 Q570 68 660 103 V144 H0Z","#163B55")}){
             var layer=new System.Windows.Shapes.Path{Data=Geometry.Parse(path),Fill=B(fill),Stretch=Stretch.Fill,VerticalAlignment=VerticalAlignment.Bottom};
-            layer.Height=144-layer.Data.Bounds.Top;art.Children.Add(layer);
+            layer.Height=144-layer.Data.Bounds.Top;scenery.Children.Add(layer);
         }
-        art.Children.Add(sample);art.SizeChanged+=(_,_)=>art.Clip=new RectangleGeometry(new Rect(art.RenderSize),13,13);
+        var previewBrush=new VisualBrush(scenery){ViewboxUnits=BrushMappingMode.Absolute,Stretch=Stretch.Fill};
+        var frost=new Border{Width=sample.Width,Height=sample.Height,IsHitTestVisible=false,Visibility=Visibility.Hidden};
+        var blurred=new Border{Margin=new(-18),Background=previewBrush,Effect=new System.Windows.Media.Effects.BlurEffect{Radius=14}};
+        frost.Child=blurred;
+        art.Children.Add(frost);
+        art.SizeChanged+=(_,_)=>previewBrush.Viewbox=new Rect((art.ActualWidth-sample.Width)/2-18,(art.ActualHeight-sample.Height)/2-18,sample.Width+36,sample.Height+36);
+        art.Children.Add(sample);
+        var outline=new Border{Width=sample.Width,Height=sample.Height,SnapsToDevicePixels=true,IsHitTestVisible=false};
+        art.Children.Add(outline);
+        art.SizeChanged+=(_,_)=>art.Clip=new RectangleGeometry(new Rect(art.RenderSize),13,13);
         Add(art);
-        var palette=Row();
+        var palette=new UniformGrid{Columns=Tones.Length,MaxWidth=288,HorizontalAlignment=HorizontalAlignment.Right};
         var swatches=new List<Button>();
         var code=Txt("",12,Muted);code.FontFamily=new FontFamily("Consolas");
         void Paint(){
             string color=ColorValue();var alpha=OpacityValue();
             code.Text=color;
-            sample.CornerRadius=new(RadiusValue());sample.Background=Tinted(color,alpha);
-            sample.BorderBrush=alpha==0?Brushes.Transparent:B("#66FFFFFF");
+            bool frosted=FrostedValue();
+            double radius=RadiusValue();
+            double scale=VisualTreeHelper.GetDpi(art).DpiScaleX;
+            double stroke=Math.Max(1,Math.Round(scale))/scale;
+            frost.Visibility=frosted&&alpha>0?Visibility.Visible:Visibility.Hidden;
+            frost.Clip=new RectangleGeometry(new Rect(0,0,sample.Width,sample.Height),radius,radius);
+            sample.CornerRadius=new(radius);sample.Background=Glass.Tint(color,alpha,frosted);
+            outline.BorderThickness=new(stroke);outline.CornerRadius=Glass.BorderRadius(radius,stroke);
+            outline.BorderBrush=Glass.Edge(frosted,alpha);
             title.Foreground=dots.Foreground=padlock.Foreground=B(OnColor(color,alpha));
             for(int j=0;j<swatches.Count;j++)swatches[j].Content=Profile.Eq(color,Tones[j])?Glyph("\uE73E",14,"White"):null;
         }
         void ApplyColor(string hex){C.Style(target,color:hex);m.Restyle();Paint();}
         for(int i=0;i<Tones.Length;i++){
             var hex=Tones[i];
-            var swatch=Btn("",()=>ApplyColor(hex));swatch.Width=swatch.Height=29;
+            var swatch=Btn("",()=>ApplyColor(hex));swatch.Width=swatch.Height=29;swatch.Margin=M(2,0,2,0);
             swatch.Padding=new(0);swatch.Background=B(hex);swatch.BorderThickness=new(0);
             swatch.ToolTip=ToneNames[i]+"    "+hex;
             System.Windows.Automation.AutomationProperties.SetName(swatch,ToneNames[i]);
-            palette.Children.Add(swatch.Gap(right:7));swatches.Add(swatch);
+            palette.Children.Add(swatch);swatches.Add(swatch);
         }
         var pick=Btn("自定义",()=>{
             using var dlg=new Forms.ColorDialog{FullOpen=true,Color=System.Drawing.ColorTranslator.FromHtml(ColorValue())};
             if(dlg.ShowDialog()==Forms.DialogResult.OK)ApplyColor($"#{dlg.Color.R:X2}{dlg.Color.G:X2}{dlg.Color.B:X2}");
         });
-        var swatchRow=Docked(Stack(Txt("背景颜色",14,Ink,true),code.Gap(3)),Row(palette,pick.Gap(left:5)));
+        var swatchRow=new DockPanel();
+        var colorInfo=Stack(Txt("背景颜色",14,Ink,true),code.Gap(3)).Gap(right:10);
+        DockPanel.SetDock(colorInfo,Dock.Left);DockPanel.SetDock(pick,Dock.Right);
+        swatchRow.Children.Add(colorInfo);swatchRow.Children.Add(pick.Gap(left:8));swatchRow.Children.Add(palette);
         Add(Card(swatchRow));
+        ToggleRow("毛玻璃","模糊格子背后的壁纸，图标和文字保持清晰。背景完全透明时关闭效果。",FrostedValue(),on=>{
+            C.Style(target,frosted:on);m.Restyle();Paint();
+        });
         FrameworkElement Adjustment(string name,int from,int to,int initial,string unit,Action<int> set){
             var caption=Txt(name,14,Ink,true);caption.Width=103;
             var value=Txt(initial+unit,14,Accent,true);value.Width=64;value.TextAlignment=TextAlignment.Right;
@@ -186,32 +261,41 @@ internal sealed class Settings : Window {
         Add(Card(Stack(transparency.Gap(4,22),radius.Gap(bottom:4))));
         Add(Docked(Txt("只调整背景透明度，文件图标和文字保持清晰。",12,Muted),
             Btn(target==null?"恢复默认外观":"跟随全局外观",()=>{C.Style(target,reset:true);m.Restyle();Reload();})));
+        updatePreview=Paint;
+        art.Loaded+=(_,_)=>Paint();
         Paint();
     }
     void Interaction(){
-        ToggleRow("隐藏桌面上的重复图标","只在图标位置创建小窗口，不覆盖壁纸空白区。遇到交互异常时可关闭。",C.HideGroupedIcons&&m.IconWarning==null,m.GroupIcons);
+        ToggleRow("隐藏桌面上的重复图标","已分组的图标只在格子里显示，壁纸空白区仍可交互。",C.HideGroupedIcons,m.GroupIcons);
         if(m.IconWarning!=null)Add(Txt(m.IconWarning,12,"#9D5723"));
-        ActionRow("先在测试窗口中检查","使用与真实桌面相同的格子窗口，检查点击计数、拖动和收起后的遮挡。",Btn("打开测试",()=>Native.Launch("--lab"),true));
-        ToggleRow("鼠标移出后自动收起","锁定仅限制位置和大小。每个格子可在右键菜单内覆盖此设置。",C.AutoFold,on=>{C.AutoFold=on;Apply();});
-        ActionRow("收起延时","拖放和打开菜单时暂停倒计时。",Choice(new[]{"300 毫秒","500 毫秒","800 毫秒","1.5 秒","3 秒"},Array.IndexOf(new[]{300,500,800,1500,3000},C.CloseMs),i=>{C.CloseMs=new[]{300,500,800,1500,3000}[i];Apply();}));
-        var delays=new[]{0,60,100,150,300,500,800,C.OpenMs}.Distinct().OrderBy(x=>x).ToArray();
-        ActionRow("悬停展开","从壁纸按住左键经过标题栏时不自动展开。",Choice(delays.Select(v=>v==0?"立即":v+" 毫秒").ToArray(),Array.IndexOf(delays,C.OpenMs),i=>{C.OpenMs=delays[i];m.Changed();}));
-        var keys=new[]{"G","H","J","K","U","Y"};
+        int custom=C.Tiles.Count(t=>t.Auto.HasValue);
+        ToggleRow("鼠标移出后自动收起",custom==0?"可在格子右键菜单中单独设置。":$"已有 {custom} 个格子单独设置，其余格子跟随此开关。",
+            C.AutoFold,on=>{C.AutoFold=on;m.Restyle();});
+        ActionRow("收起延时","鼠标离开格子后等待的时间。拖放和打开菜单时暂停计时。",
+            Delay(C.CloseMs,new[]{150,300,500,800,1000,1500,3000,5000},ms=>{C.CloseMs=ms;m.Restyle();}));
+        ActionRow("悬停展开","鼠标悬停在标题栏上时生效。按住鼠标经过时不会展开。",
+            Delay(C.OpenMs,new[]{0,60,100,150,300,500,800},ms=>{C.OpenMs=ms;m.Restyle();}));
+        var keys=new[]{"G","H","J","K","U","Y",C.HotKey}.Distinct().ToArray();
         ActionRow("临时隐藏全部格子","再次按下快捷键恢复。"+(m.HotkeyOK?"当前快捷键可用。":"注册未生效，请改用其他组合。"),Choice(keys.Select(s=>"Ctrl + Alt + "+s).ToArray(),Array.IndexOf(keys,C.HotKey),i=>{C.HotKey=keys[i];m.RegisterKey();m.Changed();Reload();}));
         ActionRow("独立窗口模式","始终开启。格子以外不创建覆盖窗口，不拦截桌面双击。",Btn(m.Hidden?"显示全部":"临时隐藏",m.Toggle));
-        Add(Txt("正式验收需运行 Wallpaper Engine，使用原壁纸进行对照。模拟测试不代表实际壁纸兼容性。",12,Muted));
+        Add(Txt("收起格子后，可以在原内容区域直接操作交互壁纸。",12,Muted));
     }
     void SystemOptions(){
         ToggleRow("开机自动启动","当前用户登录后自动显示格子，不打开设置中心。",Native.IsStartup,Native.Startup);
-        ToggleRow("桌面右键菜单","运行期间显示设置和退出入口。Windows 11 请在桌面右键选择“显示更多选项”。",C.DesktopMenu,m.DesktopMenu);
-        ActionRow("清除系统集成","移除这个版本注册的启动项和右键菜单。移动或删除软件前请先执行。",Btn("清除",()=>{Native.Startup(false);m.DesktopMenu(false);Reload();}));
+        ActionRow("右键菜单","右键图标打开 Windows 文件菜单。右键格子标题或空白处打开栖格菜单。",Btn("管理格子",()=>Go(1)));
         Add(Txt("日常运行没有任务栏或托盘图标。右键格子可打开设置中心或退出。再次运行栖格也能打开设置中心。",13,Muted));
     }
     void Find(){
-        var q=new TextBox{Padding=new Thickness(9),VerticalContentAlignment=VerticalAlignment.Center,BorderBrush=B("#BDCED9"),MinHeight=39};
-        var list=new ListBox{Height=300,Background=Brushes.White,BorderBrush=B(Faint),DisplayMemberPath="Display",HorizontalContentAlignment=HorizontalAlignment.Stretch};
+        var q=new TextBox{BorderThickness=new(0),Background=Brushes.Transparent,VerticalContentAlignment=VerticalAlignment.Center};
+        System.Windows.Automation.AutomationProperties.SetName(q,"查找文件名");
+        var field=Box(Docked(q,Glyph("\uE721",15,Muted).Gap(left:6)),"#FAFFFFFF",9,0,"#CADBE2");
+        field.MinHeight=36;field.Padding=M(10,0,11,0);
+        q.GotKeyboardFocus+=(_,_)=>field.BorderBrush=B(Accent);
+        q.LostKeyboardFocus+=(_,_)=>field.BorderBrush=B("#CADBE2");
+        var list=new ListBox{Height=282,Background=Brushes.Transparent,BorderThickness=new(0),DisplayMemberPath="Display",HorizontalContentAlignment=HorizontalAlignment.Stretch};
         var note=Txt("输入文件名的一部分。仅搜索当前用户可访问的路径。",12,Muted);
         var scope=Choice(new[]{"桌面和格子","本机固定磁盘"},0,_=>{});
+        System.Windows.Automation.AutomationProperties.SetName(scope,"查找范围");
         async void Search(){
             if(string.IsNullOrWhiteSpace(q.Text))return;
             search?.Cancel();search=new();var cancel=search.Token;
@@ -238,7 +322,7 @@ internal sealed class Settings : Window {
         q.KeyDown+=(_,e)=>{if(e.Key==Key.Enter)Search();};
         list.MouseDoubleClick+=(_,_)=>{if(list.SelectedItem is Result item)Native.Open(item.Path);};
         var options=Row(scope,Btn("查找",Search,true).Gap(left:8),Btn("停止",()=>{search?.Cancel();note.Text="已停止";}).Gap(left:8));
-        Add(Docked(q,options));Add(note);Add(list);
+        Add(Docked(field,options));Add(note);Add(Box(list,"#CCFFFFFF",12,9,"#E7FFFFFF"));
         Add(Actions(Btn("打开",()=>{if(list.SelectedItem is Result r)Native.Open(r.Path);}),Btn("所在位置",()=>{if(list.SelectedItem is Result r)Native.Reveal(r.Path);})));
         Add(Txt("磁盘查找按需遍历，跳过隐藏项、系统目录、重解析点和无权限路径。不会建立常驻索引。",12,Muted));q.Focus();
     }
@@ -276,6 +360,6 @@ internal sealed class Settings : Window {
         ActionRow("还原系统图标","关闭重复图标隐藏，保留文件分组。",Btn("恢复",()=>{m.GroupIcons(false);}));
         ActionRow("本地配置文件","布局与恢复信息仅保存在本机。",Btn("打开目录",()=>{Directory.CreateDirectory(Store.Dir);Native.Open(Store.Dir);}));
         if(Directory.Exists(TileFiles.LegacyRoot))ActionRow("旧版格子文件","0.2 版收纳的文件保留在原位置。",Btn("打开目录",()=>Native.Open(TileFiles.LegacyRoot)));
-        Add(Txt("栖格桌面 0.4.2    Windows x64\n实验版本，尚未通过 Wallpaper Engine 实机验收。",13,Muted));
+        Add(Txt("栖格桌面 0.4.7    Windows x64",13,Muted));
     }
 }

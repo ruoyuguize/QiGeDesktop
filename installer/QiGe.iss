@@ -5,14 +5,17 @@
   #define Title "栖格桌面 安装验证"
   #define SessionKey "QiGe.Desktop.InstallerTest"
   #define DesktopDir "{app}\测试桌面"
-  #define Marker "{tmp}\QiGe-InstallerTest.pending"
+  #define DataDir "{app}\测试用户\.QiGeDesktop"
+  #define LegacyDir "{app}\测试用户\Local\QiGeDesktop"
 #else
   #define AppKey "QiGeDesktop"
   #define Title "栖格桌面"
   #define SessionKey "QiGe.Desktop"
   #define DesktopDir "{userdesktop}"
-  #define Marker "{%USERPROFILE}\.QiGeDesktop\restore-icons.pending"
+  #define DataDir "{%USERPROFILE}\.QiGeDesktop"
+  #define LegacyDir "{localappdata}\QiGeDesktop"
 #endif
+#define Marker DataDir + "\restore-icons.pending"
 
 [Setup]
 AppId={#AppKey}
@@ -54,17 +57,18 @@ SelectDirDesc=选择安装位置和快捷方式
 SelectDirLabel3=仅为当前用户安装。安装后，在开始菜单搜索“{#Title}”即可打开设置中心。
 SelectDirBrowseLabel=请选择一个空文件夹，或使用下方的默认位置。
 FinishedLabel=在开始菜单搜索“{#Title}”即可启动并打开设置中心。也可以右键格子进入设置或退出程序。
-ConfirmUninstall=是否卸载 %1？%n%n已保存的格子布局、分组和原文件都会保留。
+ConfirmUninstall=确定要卸载 %1 吗？%n%n将按上一步的选择处理本机布局和设置，桌面原文件会保留。
+
+[InstallDelete]
+Type: files; Name: "{app}\壁纸交互测试.exe"
+Type: files; Name: "{app}\壁纸交互测试.exe.config"
 
 [Files]
 Source: "{#Payload}\{#ExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\{#ExeName}.config"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Payload}\壁纸交互测试.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Payload}\壁纸交互测试.exe.config"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Payload}\ThirdPartyNotices.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#Payload}\ThirdPartyNotices.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\使用说明.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Payload}\wallpaper\index.html"; DestDir: "{app}\wallpaper"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\{#Title}"; Filename: "{app}\{#ExeName}"; Parameters: "--settings"; WorkingDir: "{app}"; Comment: "QiGe Desktop 桌面整理与设置中心"
@@ -83,6 +87,7 @@ const
 var
   DesktopBox: TNewCheckBox;
   PreviousPath: String;
+  PurgeData: Boolean;
 
 function OpenEvent(Access: Cardinal; Inherit: Boolean; Name: String): THandle;
   external 'OpenEventW@kernel32.dll stdcall';
@@ -170,9 +175,9 @@ begin
   Path := RemoveBackslashUnlessRoot(ExpandFileName(WizardDirValue));
   if PreviousPath <> '' then begin
     if DirExists(AddBackslash(PreviousPath) + 'runtime\shared\Microsoft.WindowsDesktop.App') then
-      Result := '检测到带独立运行库的旧版本。请先在 Windows 的“已安装的应用”中卸载旧版，再安装精简版。布局和分组会保留。'
+      Result := '检测到带独立运行库的旧版本。请先在 Windows 的“已安装的应用”中卸载旧版，再安装精简版。默认保留布局和分组。'
     else if CompareText(Path, PreviousPath) <> 0 then
-      Result := '已安装在 ' + PreviousPath + '。如需更换位置，请先卸载旧版本，布局和分组会保留。';
+      Result := '已安装在 ' + PreviousPath + '。如需更换位置，请先卸载旧版本，默认保留布局和分组。';
   end else if NonEmptyFolder(Path) then
     Result := '所选文件夹内已有文件。请为栖格选择一个空文件夹，避免覆盖已有文件。';
 end;
@@ -247,12 +252,15 @@ begin
   end;
 end;
 
+#include "UninstallData.iss"
+
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var Current: String;
 begin
+  if (Step = usPostUninstall) and PurgeData then PurgeAfterUninstall;
   if Step <> usUninstall then Exit;
-  if not StopQiGe then begin
-    SuppressibleMsgBox('栖格尚未正常退出。请先从右键菜单退出栖格，再重试卸载。', mbError, MB_OK, IDOK);
+  if not StopQiGe or FileExists(ExpandConstant('{#Marker}')) then begin
+    SuppressibleMsgBox('栖格尚未退出或系统图标尚未恢复。请打开栖格并正常退出后，再重试卸载。', mbError, MB_OK, IDOK);
     Abort;
   end;
   if RegQueryStringValue(HKCU, RunKey, RunName, Current) and

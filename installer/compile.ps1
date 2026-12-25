@@ -5,12 +5,12 @@ $root=Split-Path -Parent $PSScriptRoot
 $cache=Join-Path $root '.build'
 $app=Join-Path $cache 'compact\栖格桌面'
 $version=([xml](Get-Content -LiteralPath "$root\src\QiGe.csproj" -Raw)).Project.PropertyGroup.Version
-foreach($rel in '栖格桌面.exe','栖格桌面.exe.config','壁纸交互测试.exe','壁纸交互测试.exe.config','System.Text.Json.dll','使用说明.txt','wallpaper\index.html'){
+foreach($rel in '栖格桌面.exe','栖格桌面.exe.config','System.Text.Json.dll','ThirdPartyNotices.txt','使用说明.txt'){
     if(!(Test-Path -LiteralPath (Join-Path $app $rel) -PathType Leaf)){
         throw "精简版发布目录缺少 $rel，请先构建 .NET Framework 4.8 版。"
     }
 }
-foreach($exe in '栖格桌面.exe','壁纸交互测试.exe'){
+foreach($exe in '栖格桌面.exe'){
     if((Get-Item -LiteralPath "$app\$exe").VersionInfo.FileVersion -ne "$version.0"){
         throw "精简版文件与项目版本 $version 不一致，请重新构建。$exe"
     }

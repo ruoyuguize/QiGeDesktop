@@ -18,7 +18,8 @@ internal static class Native {
     [DllImport("user32.dll")] internal static extern nint GetAncestor(nint hwnd,uint type);
     [DllImport("user32.dll")] internal static extern nint GetWindow(nint hwnd,uint rel);
     [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint hwnd,out uint pid);
-    [DllImport("user32.dll")] internal static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int w,int h,uint flags);
+    [DllImport("user32.dll")] internal static extern bool IsWindow(nint hwnd);
+    [DllImport("user32.dll",SetLastError=true)] internal static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int w,int h,uint flags);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] internal static extern nint FindWindowEx(nint parent,nint child,string? name,string? title);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(nint hwnd,StringBuilder s,int n);
     [DllImport("user32.dll")] internal static extern bool RegisterHotKey(nint hwnd,int id,uint mod,uint vk);
@@ -71,14 +72,58 @@ internal static class Native {
             if(IsWindowVisible(worker)&&FindWindowEx(worker,0,"SHELLDLL_DefView",null)!=0) return worker;
         return 0;
     }
-    internal static void FloatAbove(nint hwnd,nint host,HashSet<nint> ours){
-        if(host==0 || hwnd==0) return;
-        var prior=GetWindow(host,3); // GW_HWNDPREV
-        for(int i=0;prior!=0&&ours.Contains(prior)&&i<128;i++){
-            if(prior==hwnd) return;
-            prior=GetWindow(prior,3);
+    // Ordered from the uppermost tile down to the lowest ungrouped icon.
+    // Progman stays below normal windows on this desktop. Use our own HWNDs
+    // as insertion anchors instead of trusting the permissions/lifetime of
+    // whichever application currently happens to sit above the desktop.
+    internal static bool ArrangeDesktop(nint host,List<nint> band,out int error){
+        const uint placeOnly=0x0213; // NOSIZE | NOMOVE | NOACTIVATE | NOOWNERZORDER
+        const int previous=3,next=2; // GW_HWNDPREV, GW_HWNDNEXT
+        error=0;
+        if(host==0||!IsWindow(host)){error=1400;return false;}
+        if(band.Count==0)return true;
+        bool InPlace(){
+            nint below=host;
+            for(int i=band.Count-1;i>=0;i--){
+                if(band[i]==0||GetWindow(below,previous)!=band[i])return false;
+                below=band[i];
+            }
+            return true;
         }
-        SetWindowPos(hwnd,prior,0,0,0,0,0x0013); // NOSIZE | NOMOVE | NOACTIVATE
+        if(InPlace())return true;
+        var anchor=band[0];
+        if(anchor==0||!IsWindow(anchor)){error=1400;return false;}
+        const int bottom=1; // HWND_BOTTOM
+        // A new or returning icon can be inserted under an existing tile
+        // without moving that tile. Stop at the first unrelated window.
+        nint prior=GetWindow(host,previous);
+        for(int i=0;i<band.Count&&prior!=0&&prior!=anchor&&band.Contains(prior);i++)
+            prior=GetWindow(prior,previous);
+        bool anchored=prior==anchor;
+        if(!anchored&&host==GetShellWindow()){
+            var original=GetWindow(anchor,previous);
+            if(SetWindowPos(anchor,bottom,0,0,0,0,placeOnly)){
+                anchored=GetWindow(host,previous)==anchor;
+                if(!anchored&&original!=0&&IsWindow(original))
+                    SetWindowPos(anchor,original,0,0,0,0,placeOnly);
+            }
+        }
+        if(!anchored){
+            // On a WorkerW desktop the bottom may be behind the wallpaper.
+            // Re-read the neighbour after any race, never use NULL (HWND_TOP).
+            prior=GetWindow(host,previous);
+            for(int i=0;i<band.Count&&prior!=0&&band.Contains(prior);i++)prior=GetWindow(prior,previous);
+            if(prior==0||!IsWindow(prior)){error=1400;return false;}
+            if(!SetWindowPos(anchor,prior,0,0,0,0,placeOnly)){error=Marshal.GetLastWin32Error();return false;}
+        }
+        for(int i=1;i<band.Count;i++){
+            var hwnd=band[i];
+            if(GetWindow(anchor,next)!=hwnd&&!SetWindowPos(hwnd,anchor,0,0,0,0,placeOnly)){
+                error=Marshal.GetLastWin32Error();return false;
+            }
+            anchor=hwnd;
+        }
+        return InPlace();
     }
     internal static bool Running(string name){
         var procs=Process.GetProcessesByName(name);
@@ -121,18 +166,12 @@ internal static class Native {
         if(on) k.SetValue(StartupName,StartupCmd);
         else if(IsStartup)k.DeleteValue(StartupName,false);
     }
-    internal static void Menu(bool on){
-        MenuItem(MenuRoot,"栖格桌面设置中心",MenuCmd,on);
-        MenuItem(QuitRoot,"退出栖格桌面",QuitCmd,on);
+    internal static void RemoveLegacyMenu(){
+        RemoveEntry(MenuRoot,MenuCmd);
+        RemoveEntry(QuitRoot,QuitCmd);
     }
-    static void MenuItem(string root,string title,string cmd,bool on){
-        if(on) {
-            using var k=Registry.CurrentUser.CreateSubKey(root);
-            k.SetValue("",title);
-            k.SetValue("Icon","\""+Exe+"\",0");
-            using var command=k.CreateSubKey("command");
-            command.SetValue("",cmd);
-        } else if(Has(root+@"\command","",cmd)) {
+    static void RemoveEntry(string root,string cmd){
+        if(Has(root+@"\command","",cmd)) {
             using(var command=Registry.CurrentUser.OpenSubKey(root+@"\command",true))command?.DeleteValue("",false);
             using(var k=Registry.CurrentUser.OpenSubKey(root,true)){
                 k?.DeleteSubKey("command",false);
@@ -183,7 +222,8 @@ internal static class DesktopView {
     }
     [ComImport,Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     internal interface IShellItem {
-        void BindToHandler();void GetParent();
+        void BindToHandler(nint context,ref Guid handler,ref Guid iid,[MarshalAs(UnmanagedType.Interface)]out ShellMenu.IContextMenu menu);
+        void GetParent();
         [PreserveSig] int GetDisplayName(uint form,out nint name);
     }
     internal static T WithView<T>(Func<IFolderView2,T> use){

@@ -12,6 +12,7 @@ internal sealed class Tile {
     public bool Folded {get;set;}
     public bool Locked {get;set;}
     public bool? Auto {get;set;}
+    public bool? Frosted {get;set;}
     public string Folder {get;set;}="";
     public string Rules {get;set;}="";
     public int Tone {get;set;}
@@ -36,6 +37,8 @@ internal sealed class Tile {
 internal sealed class Profile {
     public List<Tile> Tiles {get;set;}=new();
     public bool AutoFold {get;set;}=true;
+    public bool Frosted {get;set;}
+    public bool FrostedOf(Tile tile)=>tile.Frosted??Frosted;
     public bool ArrowsOff {get;set;}=true;
     public bool AutoSort {get;set;}=true;
     public bool SnapTiles {get;set;}=true;
@@ -44,7 +47,6 @@ internal sealed class Profile {
     public int Opacity {get;set;}=90;
     public string? ColorHex {get;set;}
     public int Radius {get;set;}=12;
-    public bool DesktopMenu {get;set;}=true;
     public bool HideGroupedIcons {get;set;}=true;
     public bool SortNewDesktop {get;set;}
     public bool LegacyChecked {get;set;}
@@ -55,15 +57,17 @@ internal sealed class Profile {
     public string ColorOf(Tile t)=>t.ColorHex??ColorHex??Tones[t.Tone];
     public int OpacityOf(Tile t)=>t.Opacity??Opacity;
     public int RadiusOf(Tile t)=>t.Radius??Radius;
-    public void Style(Tile? target,string? color=null,int? opacity=null,int? radius=null,bool reset=false){
+    public void Style(Tile? target,string? color=null,int? opacity=null,int? radius=null,bool reset=false,bool? frosted=null){
         if(target==null){
             if(color!=null||reset)ColorHex=reset?null:color;
             if(opacity.HasValue||reset)Opacity=reset?90:opacity!.Value;
+            if(frosted.HasValue||reset)Frosted=!reset&&frosted!.Value;
             if(radius.HasValue||reset)Radius=reset?12:radius!.Value;
         }
         foreach(var t in Tiles.Where(t=>target==null||target==t)){
             if(color!=null||reset)t.ColorHex=target==null||reset?null:color;
             if(opacity.HasValue||reset)t.Opacity=target==null||reset?null:opacity;
+            if(frosted.HasValue||reset)t.Frosted=target==null||reset?null:frosted;
             if(radius.HasValue||reset)t.Radius=target==null||reset?null:radius;
         }
     }
@@ -83,11 +87,37 @@ internal sealed class Profile {
         Excluded.RemoveAll(p=>Eq(p,path));
         target.Paths.Add(path);return true;
     }
+    // A shell shortcut rewrite may rename the old file to <name>.lnk~RFxxxxxx.TMP
+    // and then delete that backup. The reference belongs to the stable name.
+    internal static string? ReplacementSource(string path){
+        int at=path.Length-13;
+        if(at<=0||!path.EndsWith(".TMP",StringComparison.OrdinalIgnoreCase)||
+            !path.Substring(at,3).Equals("~RF",StringComparison.OrdinalIgnoreCase))return null;
+        for(int i=at+3;i<at+9;i++)if(!Uri.IsHexDigit(path[i]))return null;
+        string source=path.Substring(0,at);
+        return Files.Shortcut(source)?source:null;
+    }
     public bool RenameReference(string previous,string current) {
+        if(ReplacementSource(current) is string original&&Eq(previous,original))return false;
         var target=Tiles.FirstOrDefault(t=>!t.Mapped&&t.Paths.Any(p=>Eq(p,previous)));
         if(target==null)return false;
-        target.Paths.RemoveAll(p=>Eq(p,previous));
-        return Assign(target,current);
+        if(!Eq(previous,current))Forget(current);
+        target.Paths[target.Paths.FindIndex(p=>Eq(p,previous))]=current;
+        Excluded.RemoveAll(p=>Eq(p,current));
+        return true;
+    }
+    internal bool RepairShortcutReferences(){
+        var used=Tiles.SelectMany(t=>t.Paths).Concat(Excluded).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool changed=false;
+        foreach(var tile in Tiles.Where(t=>!t.Mapped)){
+            for(int i=0;i<tile.Paths.Count;i++){
+                string path=tile.Paths[i];
+                if(ReplacementSource(path) is not string source||used.Contains(source)||
+                    File.Exists(path)||Directory.Exists(path)||!File.Exists(source))continue;
+                tile.Paths[i]=source;used.Add(source);changed=true;
+            }
+        }
+        return changed;
     }
     public bool Forget(string path){
         bool changed=false;
@@ -245,6 +275,7 @@ internal static class Files {
     static readonly SemaphoreSlim Slots=new(3);
     internal static void FillIcon(Image image,string path,UIElement fallback){
         var task=IconAsync(path);
+        image.Tag=task;
         if(task.Status!=TaskStatus.RanToCompletion){
             // A slow shell extension must not pin an entire discarded tile through its visual tree.
             FillLater(task,new(image),new(fallback));return;
@@ -253,7 +284,7 @@ internal static class Files {
     }
     static async void FillLater(Task<ImageSource?> task,WeakReference<Image> target,WeakReference<UIElement> placeholder){
         var bitmap=await task;
-        if(bitmap!=null&&target.TryGetTarget(out var image)&&placeholder.TryGetTarget(out var fallback)){
+        if(bitmap!=null&&target.TryGetTarget(out var image)&&ReferenceEquals(image.Tag,task)&&placeholder.TryGetTarget(out var fallback)){
             image.Source=bitmap;fallback.Visibility=Visibility.Hidden;
         }
     }
@@ -279,15 +310,48 @@ internal static class Files {
             if(Pictures.TryGetValue(entry.Key,out var cached)&&cached==entry.Bitmap)Pictures.Remove(entry.Key);
         }
     }
+    // Reuse a bounded number of STA threads even when a user opens a large tile.
+    static class ShellWorkers {
+        static readonly System.Collections.Concurrent.BlockingCollection<Action> queue=new();
+        static ShellWorkers(){
+            for(int i=0;i<3;i++){
+                var worker=new Thread(()=>{foreach(var job in queue.GetConsumingEnumerable())job();})
+                    {IsBackground=true,Name="栖格快捷方式图标"};
+                worker.SetApartmentState(ApartmentState.STA);
+                worker.Start();
+            }
+        }
+        internal static Task<ImageSource?> Read(string path,IconEntry entry){
+            var source=new TaskCompletionSource<ImageSource?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            queue.Add(()=>{
+                try{source.TrySetResult(ReadIcon(path,entry));}
+                catch(Exception){source.TrySetResult(null);}
+            });
+            return source.Task;
+        }
+    }
     static async Task<ImageSource?> LoadIcon(string path,IconEntry entry){
         await Slots.WaitAsync();
-        try{return await Task.Run(()=>ReadIcon(path,entry));}
+        try{
+            if(!Shortcut(path))return await Task.Run(()=>ReadIcon(path,entry));
+            return await ShellWorkers.Read(path,entry);
+        }
         catch(Exception){return null;}
         finally{entry.Pending=null;Slots.Release();}
     }
+    static BitmapSource? DirectIcon(string path){
+        SHGetFileInfo(path,0,out var info,(uint)Marshal.SizeOf<FileInfoW>(),0x100);
+        return info.icon==0?null:ShortcutIcons.Decode(info.icon);
+    }
     static ImageSource? ReadIcon(string path,IconEntry entry){
+        if(Shortcut(path)&&ShortcutIcons.Read(path) is {} custom){
+            lock(Pictures){
+                if(entry.Invalid)return null;
+                entry.Bitmap=new(custom);return custom;
+            }
+        }
         var systemList=SystemIcon(path,out var info);
-        if(systemList==0)return null;
+        if(systemList==0)return DirectIcon(path);
         // Use the real shell image index, never just the extension. Custom folder
         // icons, applications and shortcut targets can have different icons.
         var key=(systemList,info.index);
@@ -305,12 +369,8 @@ internal static class Files {
             finally{Marshal.Release(large);}
         }
         if(info.icon==0)info.icon=ImageList_GetIcon(systemList,info.index,1);
-        if(info.icon==0)return null;
-        BitmapSource bitmap;
-        try{
-            bitmap=Imaging.CreateBitmapSourceFromHIcon(info.icon,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
-            bitmap.Freeze();
-        }finally{Native.DestroyIcon(info.icon);}
+        var bitmap=(info.icon==0?null:ShortcutIcons.Decode(info.icon))??DirectIcon(path);
+        if(bitmap==null)return null;
         lock(Pictures){
             if(entry.Invalid)return null;
             if(Pictures.TryGetValue(key,out var cached)&&cached.TryGetTarget(out var existing)){

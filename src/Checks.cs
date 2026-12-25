@@ -19,6 +19,23 @@ internal static class Checks {
         dynamic creator=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true)!)!;
         dynamic shortcut=creator.CreateShortcut(link);shortcut.TargetPath=doc;shortcut.Save();
         var linkBytes=File.ReadAllBytes(link);var originalTime=File.GetLastWriteTimeUtc(doc);
+        var refs=Profile.New();var paths=refs.Tiles[0].Paths;
+        paths.AddRange(new[]{doc,link,elsewhere});
+        var swap=link+"~RF8dfe28.TMP";
+        expect(!refs.RenameReference(link,swap)&&paths[1]==link,"快捷方式写入临时副本时保留原路径和顺序");
+        paths[1]=swap;
+        expect(refs.RepairShortcutReferences()&&paths[1]==link&&!refs.RepairShortcutReferences(),
+            "旧布局中的失效替换副本仅修正一次");
+        expect(refs.RenameReference(link,link+".new")&&paths[1]==link+".new"&&paths[2]==elsewhere,
+            "实际重命名保留格内顺序");
+        paths[1]=swap;refs.Excluded.Add(link);
+        expect(!refs.RepairShortcutReferences()&&paths[1]==swap,"用户主动排除的快捷方式不重新分组");
+        refs.Excluded.Clear();
+        File.WriteAllText(swap,"kept");
+        expect(!refs.RepairShortcutReferences()&&paths[1]==swap&&File.ReadAllText(swap)=="kept"&&
+               Profile.ReplacementSource(link+"~RFabcdef0.TMP")==null&&Profile.ReplacementSource(doc+"~RFabcdef.TMP")==null,
+               "忽略仍存在的临时项、相似名称和非快捷方式");
+        File.Move(swap,Path.Combine(work,"保留的临时示例.tmp"));
         var input=new DataObject(DataFormats.FileDrop,new[]{doc,link,doc,elsewhere});
         expect(TileFiles.Effect(input,DragDropEffects.Copy|DragDropEffects.Move|DragDropEffects.Link,a)==DragDropEffects.Link&&
                TileFiles.Effect(input,DragDropEffects.All,a)==DragDropEffects.Copy&&
@@ -62,14 +79,17 @@ internal static class Checks {
         var resize=frame.Children.OfType<Thumb>().Single();
         var tile=window.Tile;
         var button=LockButton(window);
-        expect(button is {IsVisible:true,IsEnabled:true}&&AutomationProperties.GetName(button)=="锁定位置和大小"&&
+        expect(button is {IsVisible:true,IsEnabled:true}&&AutomationProperties.GetName(button)=="锁定名称、位置和大小"&&
                button.TranslatePoint(new(button.ActualWidth,0),window).X<window.ActualWidth/2&&!tile.Locked&&resize.IsVisible,
                "标题栏左侧显示可点击的开锁按钮");
         if(button==null)return;
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));window.UpdateLayout();
-        expect(tile.Locked&&AutomationProperties.GetName(button)=="解锁位置和大小"&&!resize.IsVisible&&CenteredHeader(window),
+        expect(tile.Locked&&AutomationProperties.GetName(button)=="解锁名称、位置和大小"&&!resize.IsVisible&&CenteredHeader(window),
                "点击锁定后隐藏缩放手柄，标题居中且无数字");
         SavePicture((Border)window.Content,Path.Combine(output,"locked-tile.png"));
+        var original=tile.Title;
+        window.BeginEdit();manager.Rename(tile,"不可改名");
+        expect(tile.Title==original&&Children<TextBox>(window).All(x=>!x.IsVisible),"锁定后无法从标题或管理器改名");
         var bounds=(tile.X,tile.Y,tile.Width,tile.Height,window.Width,window.Height);
         header.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){
             RoutedEvent=UIElement.MouseLeftButtonDownEvent});
@@ -87,7 +107,7 @@ internal static class Checks {
             restored.Show();restored.Place();restored.UpdateLayout();
             var control=LockButton(restored);
             var handle=((Grid)((Border)restored.Content).Child).Children.OfType<Thumb>().Single();
-            expect(restored.Tile.Locked&&!handle.IsVisible&&control is {IsVisible:true}&&AutomationProperties.GetName(control)=="解锁位置和大小",
+            expect(restored.Tile.Locked&&!handle.IsVisible&&control is {IsVisible:true}&&AutomationProperties.GetName(control)=="解锁名称、位置和大小",
                    "保存布局并重建格子后保留锁定状态");
             restored.Fold(true);restored.UpdateLayout();
             expect(control is {IsVisible:true}&&CenteredHeader(restored),"收起后锁按钮仍可见，标题居中且无数字");
@@ -162,20 +182,91 @@ internal static class Checks {
                    "收起后仅显示居中无计数标题栏，滚动条不占位");
         }finally{window.Close();}
     }
-    static void SaveLab(Lab lab,string path){
-        var root=(FrameworkElement)lab.Content;
-        var visual=new DrawingVisual();
-        var zero=root.PointToScreen(new(0,0));var dpi=VisualTreeHelper.GetDpi(root);
-        using(var g=visual.RenderOpen()){
-            g.DrawRectangle(new VisualBrush(root),null,new Rect(0,0,root.ActualWidth,root.ActualHeight));
-            foreach(var win in lab.Tiles){
-                var tile=(FrameworkElement)win.Content;
-                var loc=tile.PointToScreen(new(0,0))-zero;
-                g.DrawRectangle(new VisualBrush(tile),null,new Rect(loc.X/dpi.DpiScaleX,loc.Y/dpi.DpiScaleY,tile.ActualWidth,tile.ActualHeight));
+    static async Task SettingsChecks(Settings window,Manager manager,string output,Action<bool,string> expect){
+        var size=window.RenderSize;
+        var profile=manager.Config;
+        var initial=(profile.OpenMs,profile.CloseMs,profile.HotKey,profile.Tiles[0].Title);
+        profile.OpenMs=275;profile.CloseMs=1250;profile.HotKey="Z";
+        profile.Tiles[0].Title=new string('测',52);
+        Store.Save(profile);
+        manager.Config=Store.Load();
+        window.Width=window.MinWidth;window.Height=window.MinHeight;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        for(int page=0;page<=Settings.StylePage;page++){
+            window.Go(page,page==Settings.StylePage?manager.Config.Tiles[0]:null);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var content=(FrameworkElement)window.Content;
+            SavePicture(content,Path.Combine(output,"compact-"+page+".png"));
+            bool Fits(FrameworkElement item){
+                double left=item.TranslatePoint(new Point(),content).X;
+                return item.ActualWidth>0&&left>=-1&&left+item.ActualWidth<=content.ActualWidth+1;
             }
+            expect(Children<Control>(content).Where(c=>c.IsVisible&&c is Button or ComboBox or CheckBox or Slider)
+                .All(Fits),"最小宽度下操作控件未超出窗口，页面 "+page);
+            if(page==Settings.StylePage){
+                var colors=Children<Button>(content).Where(c=>ToneNames.Contains(AutomationProperties.GetName(c))).ToArray();
+                expect(colors.Length==Tones.Length&&colors.All(c=>Math.Abs(c.ActualHeight-c.ActualWidth)<1.1&&c.ActualWidth>=28),
+                    "最小宽度下预设色块均为正方形");
+            }
+            if(page!=2)continue;
+            var fields=Children<ComboBox>(content).ToDictionary(AutomationProperties.GetName);
+            var close=fields["收起延时"];var open=fields["悬停展开"];
+            expect((string)close.SelectedItem=="1250 毫秒"&&(string)open.SelectedItem=="275 毫秒"&&
+                (string)fields["临时隐藏全部格子"].SelectedItem=="Ctrl + Alt + Z","非预设延时与快捷键准确显示");
+            expect(fields.Values.All(c=>c.ActualWidth==close.ActualWidth&&c.ActualHeight>=35),"交互选项尺寸对齐");
+            close.IsDropDownOpen=true;await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var row=close.ItemContainerGenerator.ContainerFromIndex(close.SelectedIndex) as ComboBoxItem;
+            expect(row is {IsVisible:true,ActualWidth:>90},"弹出列表能显示当前延时");
+            close.IsDropDownOpen=false;
+            close.SelectedItem="500 毫秒";open.SelectedItem="立即";
+            expect(manager.Config.OpenMs==0&&manager.Config.CloseMs==500,"切换延时预设后对应配置生效");
         }
-        var img=new RenderTargetBitmap((int)root.ActualWidth,(int)root.ActualHeight,96,96,PixelFormats.Pbgra32);
-        img.Render(visual);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(img));using var f=File.Create(path);png.Save(f);
+        manager.Config=profile;
+        (profile.OpenMs,profile.CloseMs,profile.HotKey,profile.Tiles[0].Title)=initial;
+        window.Width=size.Width;window.Height=size.Height;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+    }
+    [DllImport("gdi32.dll")] static extern nint CreateRectRgn(int left,int top,int right,int bottom);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(nint handle);
+    [DllImport("gdi32.dll")] static extern bool PtInRegion(nint region,int x,int y);
+    [DllImport("user32.dll")] static extern int GetWindowRgn(nint hwnd,nint region);
+    static async Task EdgeChecks(TileWindow window,string output,Action<bool,string> expect){
+        var shell=(Border)window.Content;
+        var tile=window.Tile;
+        tile.Frosted=true;tile.Opacity=3;tile.ColorHex="#000000";
+        var mask=CreateRectRgn(0,0,0,0);
+        try{
+            foreach(int radius in new[]{0,5,12,32}){
+                tile.Radius=radius;
+                foreach(bool folded in new[]{false,true}){
+                    window.Fold(folded);window.StyleChanged();
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    Native.GetWindowRect(window.Hwnd,out var r);
+                    int kind=GetWindowRgn(window.Hwnd,mask);
+                    bool symmetric=kind==0;
+                    if(kind!=0){
+                        symmetric=PtInRegion(mask,r.W/2,0)&&PtInRegion(mask,r.W/2,r.H-1)
+                            &&PtInRegion(mask,0,r.H/2)&&PtInRegion(mask,r.W-1,r.H/2)
+                            &&!PtInRegion(mask,r.W,r.H/2)&&!PtInRegion(mask,r.W/2,r.H);
+                        for(int y=0;y<Math.Min(r.H/2,64);y++)
+                        for(int x=0;x<Math.Min(r.W/2,64);x++){
+                            bool inside=PtInRegion(mask,x,y);
+                            symmetric&=inside==PtInRegion(mask,r.W-1-x,y)&&inside==PtInRegion(mask,x,r.H-1-y)
+                                &&inside==PtInRegion(mask,r.W-1-x,r.H-1-y);
+                        }
+                    }
+                    var desc=$"半径 {radius}，{(folded?"收起":"展开")}，区域类型 {kind}";
+                    expect(symmetric&&(kind==0||radius==0||!PtInRegion(mask,0,0))&&
+                        shell.Clip is RectangleGeometry g&&g.RadiusX==Math.Min(radius,shell.ActualHeight/2),
+                        "毛玻璃裁剪四边对称且不越界，"+desc);
+                    SavePicture(shell,Path.Combine(output,$"edge-{radius}-{folded}.png"));
+                }
+            }
+            tile.Opacity=0;window.StyleChanged();
+            expect(GetWindowRgn(window.Hwnd,mask)==0,"全透明后已清除毛玻璃区域");
+            tile.Opacity=3;window.StyleChanged();tile.Frosted=false;window.StyleChanged();
+            expect(GetWindowRgn(window.Hwnd,mask)==0,"关闭毛玻璃后已清除原生区域");
+        }finally{DeleteObject(mask);}
     }
     internal static int Start(Application app,string path) {
         var output=Path.GetFullPath(path);
@@ -183,7 +274,7 @@ internal static class Checks {
         Directory.CreateDirectory(work);Store.Dir=Path.Combine(work,"配置");
         TileFiles.LegacyRoot=Path.Combine(work,"旧格子");
         var log=Path.Combine(output,"verification.txt");
-        File.WriteAllText(log,"栖格桌面 0.4.2    "+DateTime.Now+"\n");
+        File.WriteAllText(log,"栖格桌面 0.4.7    "+DateTime.Now+"\n");
         int failures=0;
         void Report(string line)=>File.AppendAllText(log,line+Environment.NewLine);
         void Expect(bool success,string name){Report((success?"PASS ":"FAIL ")+name);if(!success)failures++;}
@@ -238,6 +329,7 @@ internal static class Checks {
             FileChecks(manager,work,Expect);
             var settings=new Settings(manager);settings.Show();await Task.Delay(300);
             for(int i=0;i<=Settings.StylePage;i++){settings.Go(i);await Task.Delay(70);SavePicture((FrameworkElement)settings.Content,Path.Combine(output,"settings-"+i+".png"));}
+            await SettingsChecks(settings,manager,output,Expect);
             var chosen=manager.Config.Tiles[1];settings.Go(Settings.StylePage,chosen);settings.UpdateLayout();
             var sliders=Children<Slider>(settings).ToArray();
             sliders.Single(s=>s.Maximum==32).Value=27;sliders.Single(s=>s.Maximum==100).Value=42;
@@ -249,8 +341,16 @@ internal static class Checks {
             SavePicture((FrameworkElement)settings.Content,Path.Combine(output,"appearance.png"));
             settings.Close();
             var standalone=new Tile{Title="文件测试",Width=310,Height=190,Auto=false,Paths=new(){fn}};
-            var real=new TileWindow(standalone,manager.Config,manager);
-            real.Show();real.Place();await Task.Delay(260);
+            var real=new TileWindow(standalone,manager.Config,manager,staged:true);
+            real.Show();real.Place();await Task.Delay(120);
+            var desktop=Native.DesktopHost();
+            Expect(Native.ArrangeDesktop(desktop,new List<nint>{real.Hwnd},out var zError)&&Native.GetWindow(desktop,3)==real.Hwnd,$"窗格直接位于桌面上方，错误 {zError}");
+            Expect(real.Staged&&real.IsVisible&&Native.IsWindowVisible(real.Hwnd)&&real.Opacity==0&&
+                !real.IsHitTestVisible&&!standalone.Folded,"接管前窗格已定位，暂不绘制、不接收输入");
+            real.Reveal();await Task.Delay(140);
+            Expect(!real.Staged&&real.Opacity==1&&real.IsHitTestVisible,"接管后窗格可见并接受输入");
+            Expect(!Native.ArrangeDesktop(0,new List<nint>{real.Hwnd},out _),"缺少桌面窗口时不将图标置顶");
+            await manager.CheckLayerRetry(fn,real.Hwnd,Expect);
             var visual=(Grid)((Border)real.Content).Child;
             var viewer=(ScrollViewer)((Border)visual.Children[1]).Child;
             var entries=(WrapPanel)viewer.Content;
@@ -268,7 +368,7 @@ internal static class Checks {
             Expect(standalone.Title=="新名字"&&editor.Visibility==Visibility.Collapsed,"取消编辑保留原标题");
             standalone.Radius=28;standalone.ColorHex="#FEDCBA";standalone.Opacity=61;real.StyleChanged();
             var border=(Border)real.Content;
-            Expect(border.CornerRadius.TopLeft==28&&((SolidColorBrush)border.Background).Color.A==156&&label.Foreground==B("#132B3C")&&image.Opacity==1,"实时圆角和背景透明度，浅色背景用深色标题");
+            Expect(border.CornerRadius.TopLeft==28&&border.Background is LinearGradientBrush tint&&tint.GradientStops.All(stop=>stop.Color.A==156)&&label.Foreground==B("#132B3C")&&image.Opacity==1,"实时圆角和背景透明度，浅色背景用深色标题");
             SavePicture(border,Path.Combine(output,"file-tile.png"));
             real.Fold(true);real.UpdateLayout();
             Expect(border.CornerRadius.TopLeft<=22&&border.Clip is RectangleGeometry&&standalone.Radius==28&&!real.ShowInTaskbar,"收起圆角限制在高度一半，格子不进任务栏");
@@ -287,69 +387,9 @@ internal static class Checks {
                        "标题栏移动后立即保存，重开窗口恢复实际坐标和展开高度 "+display.DeviceName);
                 reopened.Close();
             }
+            await EdgeChecks(real,output,Expect);
             real.Close();
             await ScrollChecks(manager,work,output,Expect);
-            var lab=new Lab(true);lab.Show();await Task.Delay(380);lab.InitTiles();await Task.Delay(200);
-            Expect(lab.Tiles.Count==2,"两个独立格子窗口");
-            Expect(lab.Tiles.All(CenteredHeader),"模拟格子展开和收起时标题均居中且无数量");
-            SaveLab(lab,Path.Combine(output,"lab.png"));
-            SavePicture((FrameworkElement)lab.Tiles[0].Content,Path.Combine(output,"tile.png"));
-            var left=lab.Tiles[0];
-            var autoModel=new Profile{AutoFold=true,CloseMs=220};
-            var transient=new TileWindow(new Tile{Title="自动收起测试",Width=270,Height=184},autoModel,null,lab){Owner=lab};
-            transient.Show();Native.GetCursorPos(out var mouse);transient.MoveRaw(mouse.X<800?1000:100,90);transient.Refresh();
-            await Task.Delay(620);
-            Native.GetWindowRect(transient.Hwnd,out var autoBounds);
-            Expect(transient.Tile.Folded&&Math.Abs(autoBounds.H-44*VisualTreeHelper.GetDpi(transient).DpiScaleY)<3,"无人操作时延时自动收起");
-            transient.Close();
-            Native.GetWindowRect(left.Hwnd,out var full);left.Fold(true);await Task.Delay(180);
-            Native.GetWindowRect(left.Hwnd,out var folded);
-            Expect(full.H>folded.H&&Math.Abs(folded.H-44*VisualTreeHelper.GetDpi(left).DpiScaleY)<3,"实际窗口高度 "+full.H+" -> "+folded.H);
-            left.Fold(false);await Task.Delay(150);
-            foreach(var screen in Forms.Screen.AllScreens){
-                var wa=screen.WorkingArea;
-                Native.SetWindowPos(Native.Handle(lab),0,wa.X+15,wa.Y+15,0,0,0x15);
-                await Task.Delay(380);lab.ArrangeTiles();
-                if(lab.Area(out var scene)){
-                    var sample=new Native.Pt(scene.L+scene.W/2,scene.T+scene.H/2);
-                    if(Native.WindowFromPoint(sample)!=Native.Handle(lab)){
-                        Report("模拟窗口中心被其他窗口遮挡，本次仅将模拟器前置后再测试。");
-                        lab.Topmost=true;
-                        foreach(var tile in lab.Tiles)tile.Topmost=true;
-                        await Task.Delay(300);
-                    }
-                }
-                var result=await lab.Probe();
-                Expect(lab.MessageHits==200,"空白与收起后窗口消息逐次核对 "+lab.MessageHits+"/200");
-                Report("screen "+screen.DeviceName+" "+wa+"   window "+Forms.Screen.FromHandle(Native.Handle(lab)).DeviceName);
-                Expect(Forms.Screen.FromHandle(Native.Handle(lab)).DeviceName==screen.DeviceName&&result==(100,100,100),"真实窗口归属，空白区/收起后/展开时 "+result);
-                await WallpaperChecks.Run(lab,Expect);
-            }
-            await Task.Delay(180);
-            var handle=Native.Handle(lab);
-            int sent=0;
-            if(lab.Area(out var area)){
-                // Deliver solely to this test process and only where USER32 resolves the paper.
-                // No system input or cursor repositioning.
-                for(int i=0;i<100;i++){
-                    var point=new Native.Pt(area.L+area.W/2+i%10,area.T+area.H/2+i/10);
-                    if(Native.WindowFromPoint(point)!=handle)continue;
-                    if(!Native.ScreenToClient(handle,ref point))continue;
-                    nint pos=(point.Y<<16)|(point.X&0xffff);
-                    Native.SendMessage(handle,0x200,0,pos);
-                    Native.SendMessage(handle,0x201,1,pos);
-                    Native.SendMessage(handle,0x202,0,pos);
-                    sent++;
-                    if(i%10==0)await Task.Delay(5);
-                }
-            }
-            Expect(sent==100&&lab.Down==100&&lab.Up==100&&lab.Clicks==100,"消息测试："+sent+" 次定向到本进程，模拟器按下 "+lab.Down+"，抬起 "+lab.Up+"，点击 "+lab.Clicks);
-            lab.Down=lab.Up=lab.Clicks=lab.Doubles=lab.Drags=lab.GridClicks=0;
-            for(int j=0;j<100;j++){lab.Pressed(new Point(150+j,270),1);lab.Released(new Point(150+j,270));}
-            lab.Pressed(new Point(200,260),2);lab.Released(new Point(200,260));lab.Inside();
-            lab.Pressed(new Point(100,110),1);lab.Moved(new Point(200,200));lab.Released(new Point(200,200));
-            Expect(lab.Down==102&&lab.Up==102&&lab.Clicks==101&&lab.Doubles==1&&lab.Drags==1&&lab.GridClicks==1,"点击、双击、拖动与格内计数逻辑（直接调用处理函数）");
-            lab.Close();
             manager.Start(false);await Task.Delay(300);
             Expect(manager.Settings==null||manager.Conflict,"普通启动不弹设置中心");
             manager.ShowSettings();
@@ -363,5 +403,50 @@ internal static class Checks {
           }catch(Exception e){Report(e.ToString());app.Shutdown(2);}
         };
         return app.Run();
+    }
+}
+
+
+// This partial class is excluded from release builds. Exercise the real
+// failure path without acquiring a lease or modifying Explorer's icon flags.
+internal sealed partial class Manager {
+    internal async Task CheckLayerRetry(string path,nint tile,Action<bool,string> expect){
+        if(!Preview||testingDesktop||Complete)throw new InvalidOperationException();
+        host=Native.DesktopHost();
+        var area=Forms.Screen.PrimaryScreen!.WorkingArea;
+        var glyph=new DesktopGlyph(path,"重试",area.X+110,area.Y+110);
+        var icon=NewIcon(glyph);
+        int count=IconCreations;
+        try{
+            snapshot=new[]{glyph};
+            loose.Add(path,icon);icon.Show();icon.Place(glyph);
+            var handle=icon.Hwnd;
+            var order=new List<nint>{tile,handle};
+            expect(Native.ArrangeDesktop(host,order,out _)&&Native.GetWindow(host,3)==handle&&
+                Native.GetWindow(handle,3)==tile,"新增图标位于窗格和桌面之间");
+            expect(Native.ArrangeDesktop(host,order,out _)&&Native.GetWindow(host,3)==handle&&
+                Native.GetWindow(handle,3)==tile,"重复核对保持现有窗格和图标层级");
+            foreach(int wait in new[]{40,100,220}){
+                HandleLayerFailure(1400);
+                expect(!fallback&&!Complete&&layerRetry.IsEnabled&&layerRetry.Interval.TotalMilliseconds==wait&&
+                    !loose.ContainsKey(path)&&parked[path].Hwnd==handle&&!icon.IsVisible,
+                    "模拟定位失败，保留原生桌面并复用暂存窗口，重试间隔 "+wait+" ms");
+                // Preview deliberately skips actual handover. Reinsert the
+                // same icon for the next attempt just as SyncVirtual does.
+                if(wait==40){
+                    await Task.Delay(120);
+                    expect(!layerRetry.IsEnabled,"调度器自动触发局部重试");
+                }else layerRetry.Stop();
+                parked.Remove(path);loose.Add(path,icon);icon.Show();
+            }
+            expect(LayerRetryMs(layerAttempts)==0&&IconCreations==count,"连续失败有上限，重试没有重建窗口");
+            HandleLayerFailure(1400);
+            expect(fallback&&!Complete&&!layerRetry.IsEnabled&&loose.Count==0&&parked.Count==0&&icon.Hwnd==0,
+                "持续失败时停止局部重试并关闭替代图标，保留系统桌面");
+            layerRetry.Start();CancelWarmup();
+            expect(!layerRetry.IsEnabled&&layerAttempts==0,"桌面变化后旧重试任务失效");
+        }finally{
+            RestoreIcons();host=0;fallback=false;failures=0;IconWarning=null;
+        }
     }
 }
