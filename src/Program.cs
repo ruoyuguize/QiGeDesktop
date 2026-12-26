@@ -6,12 +6,13 @@ internal sealed class Program {
             .SelectMany(t=>TileFiles.Visible(t)).ToHashSet(StringComparer.OrdinalIgnoreCase):new HashSet<string>();
         var desktop=icons.Select(i=>i.Path).ToArray();
         int count=desktop.Count(grouped.Contains);
-        int visible=0;
+        int visible=0,tools=0;
         nint hwnd=0;
         while((hwnd=Native.FindWindowEx(0,hwnd,null,"栖格桌面图标"))!=0)
-            if(Native.IsWindowVisible(hwnd))visible++;
+            if(Native.IsWindowVisible(hwnd)){visible++;if(Native.IsDesktopTool(hwnd))tools++;}
         var text=new StringBuilder();
         text.AppendLine($"DesktopGrouped = {count} LooseVisible = {visible} Ungrouped = {icons.Length-count}");
+        text.AppendLine($"ToolIcons = {tools}/{visible}");
         var metrics=DesktopView.ReadMetrics();
         text.AppendLine($"ShellSize = {metrics.Size} Dpi = {metrics.Dpi} Grid = {metrics.StepX}x{metrics.StepY} Snap = {metrics.Snap} AutoArrange = {metrics.Auto}");
         foreach(var group in desktop.Concat(grouped).Distinct(StringComparer.OrdinalIgnoreCase)
@@ -342,6 +343,7 @@ internal sealed partial class Manager: IDisposable {
                 band.Add(w.Hwnd);
                 if(w.BackdropHwnd!=0)band.Add(w.BackdropHwnd);
             }
+            if(frame is {IsVisible:true})band.Add(frame.Hwnd);
             if(!fallback)foreach(var icon in loose.Values){
                 if(!icon.IsVisible)icon.Show();
                 if(Native.IsIconic(icon.Hwnd))Native.ShowWindow(icon.Hwnd,4);
@@ -480,9 +482,13 @@ internal sealed partial class Manager: IDisposable {
             Watch();Settings?.RefreshCounts();
         }));
     }
-    internal void RemovePath(Tile tile,string path){
-        if(tile.Mapped||!tile.Paths.Contains(path,StringComparer.OrdinalIgnoreCase))return;
-        Config.RemoveRef(tile,path);ReferencesChanged(new[]{tile});
+    internal void RemovePath(Tile tile,string path)=>RemovePaths(tile,new[]{path});
+    void RemovePaths(Tile tile,string[] paths){
+        if(tile.Mapped)return;
+        int before=tile.Paths.Count;
+        foreach(var path in paths)
+            if(tile.Paths.Contains(path,StringComparer.OrdinalIgnoreCase))Config.RemoveRef(tile,path);
+        if(before!=tile.Paths.Count)ReferencesChanged(new[]{tile});
     }
     internal string[] Paths(Tile t,out string? error){
         error=null;

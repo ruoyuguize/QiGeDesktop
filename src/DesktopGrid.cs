@@ -26,14 +26,22 @@ internal sealed partial class Manager {
     // Remember drag results across shell refreshes during this takeover. Do
     // not serialize monitor-specific coordinates into the user's profile.
     readonly Dictionary<string,Point> dropped=new(StringComparer.OrdinalIgnoreCase);
-    string? pendingDrop;
-    void ClearDrops(){dropped.Clear();pendingDrop=null;}
-    void DropOnDesktop(Tile? from,string path,Native.Pt cursor){
-        if(Complete&&!DesktopLayout.Auto&&!Config.SortsDesktop){
+    // Keep stationary icons in their slots, then place the grabbed icon
+    // first and give the rest of the group nearby free slots in visual order.
+    readonly Dictionary<string,int> dropOrder=new(StringComparer.OrdinalIgnoreCase);
+    void ClearDrops(){dropped.Clear();dropOrder.Clear();}
+    void QueueDrop(string anchor,string[] paths,Native.Pt cursor){
+        dropOrder.Clear();
+        dropOrder[anchor]=2;
+        foreach(string path in paths){
+            if(!dropOrder.ContainsKey(path))dropOrder[path]=dropOrder.Count+2;
             dropped[path]=new Point(cursor.X,cursor.Y);
-            pendingDrop=path;
         }
-        if(from!=null)RemovePath(from,path);
+    }
+    void DropOnDesktop(Tile? from,string path,Native.Pt cursor,string[]? selection=null){
+        var paths=selection??new[]{path};
+        if(Complete&&!DesktopLayout.Auto&&!Config.SortsDesktop)QueueDrop(path,paths,cursor);
+        if(from!=null)RemovePaths(from,paths);
         else if(Complete&&!DesktopLayout.Auto&&!Config.SortsDesktop)SyncVirtual();
     }
     DesktopGlyph[] ArrangeIcons(DesktopGlyph[] native,DesktopGlyph[] visible){
@@ -62,8 +70,8 @@ internal sealed partial class Manager {
         var result=(DesktopGlyph[])visible.Clone();
         var order=Enumerable.Range(0,visible.Length);
         if(DesktopLayout.Auto)order=order.OrderBy(i=>visible[i].X).ThenBy(i=>visible[i].Y);
-        else order=order.OrderBy(i=>!dropped.ContainsKey(visible[i].Path)?0:
-            Profile.Eq(visible[i].Path,pendingDrop??"")?2:1);
+        else order=order.OrderBy(i=>dropOrder.TryGetValue(visible[i].Path,out int rank)?rank:
+            dropped.ContainsKey(visible[i].Path)?1:0);
         foreach(int i in order){
             var g=visible[i];
             var origin=new Point(g.X+half,g.Y+half);
@@ -82,7 +90,7 @@ internal sealed partial class Manager {
             if(!DesktopLayout.Auto)dropped[g.Path]=new Point(pos.X+half,pos.Y+half);
             result[i]=g with{X=pos.X,Y=pos.Y};
         }
-        pendingDrop=null;
+        dropOrder.Clear();
         return result;
     }
 }

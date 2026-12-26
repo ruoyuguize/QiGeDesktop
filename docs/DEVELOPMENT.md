@@ -2,7 +2,7 @@
 
 [返回项目首页](../README.md) · [新电脑接手](HANDOFF.md) · [使用说明](USAGE.md) · [测试与验收](TESTING.md)
 
-本文对应 0.4.10 精简版。运行主程序会读取当前用户布局并注册快捷键。请直接在真实桌面验证，不再提供独立壁纸测试程序。
+本文对应 0.4.13 精简版。运行主程序会读取当前用户布局并注册快捷键。请直接在真实桌面验证，不再提供独立壁纸测试程序。
 
 ## 在 Windows 上构建
 
@@ -26,9 +26,9 @@ dotnet --list-runtimes
 | --- | --- |
 | `-CompileOnly` | 仅编译 Release，输出到 `src/bin/Release/`。不执行发布与打包。 |
 | 不加参数 | 发布精简版至 `.build/compact/栖格桌面/`。 |
-| `-Installer` | 生成 `dist/栖格桌面-0.4.10-安装程序-x64.exe` 和 SHA-256 校验文件。仅支持精简版。 |
-| `-Zip` | 在仓库根目录生成精简便携包 `栖格桌面-0.4.10-win-x64.zip` 并输出 SHA-256。 |
-| `-FullRuntime -Stage -Zip` | 仅在需要自带 .NET 10 运行库的便携版时使用。发布至 `.build/stage/栖格桌面/`，在仓库根目录生成 `栖格桌面-0.4.10-win-x64-dotnet10.zip`。 |
+| `-Installer` | 生成 `dist/栖格桌面-0.4.13-安装程序-x64.exe` 和 SHA-256 校验文件。仅支持精简版。 |
+| `-Zip` | 在仓库根目录生成精简便携包 `栖格桌面-0.4.13-win-x64.zip` 并输出 SHA-256。 |
+| `-FullRuntime -Stage -Zip` | 仅在需要自带 .NET 10 运行库的便携版时使用。发布至 `.build/stage/栖格桌面/`，在仓库根目录生成 `栖格桌面-0.4.13-win-x64-dotnet10.zip`。 |
 
 **发布前使用干净的暂存目录。** 脚本不会清除上次构建留下的文件。精简版应保留一个主程序、对应的 `.exe.config`、依赖 DLL、第三方声明和使用说明。安装包编译脚本会拒绝混有旧版 `runtime/` 或 .NET 10 主程序文件的目录。
 
@@ -40,7 +40,7 @@ dotnet --list-runtimes
 
 [构建脚本](../installer/compile.ps1)首次运行时下载 [Inno Setup 编译工具 6.7.3](https://www.nuget.org/packages/Tools.InnoSetup/6.7.3) 和[同版本简体中文翻译](https://github.com/jrsoftware/issrc/blob/is-6_7_3/Files/Languages/Unofficial/ChineseSimplified.isl)。两个文件按固定 SHA-256 校验，缓存在 `.build/` 中。安装过程不依赖网络。
 
-[安装脚本](../installer/QiGe.iss)采用当前用户安装，使用固定的 AppId `QiGeDesktop`。新安装时可选择安装目录和是否创建桌面快捷方式。开始菜单入口带 `--settings`。安装程序检测 .NET Framework 4.8 或更高版本。0.4.5 至 0.4.9 精简版可直接在原目录覆盖更新至 0.4.10，保留布局、分组和设置。已安装 0.4.1 完整版的用户需先卸载旧版，再安装精简版，避免混用两种运行库。
+[安装脚本](../installer/QiGe.iss)采用当前用户安装，使用固定的 AppId `QiGeDesktop`。新安装时可选择安装目录和是否创建桌面快捷方式。开始菜单入口带 `--settings`。安装程序检测 .NET Framework 4.8 或更高版本。0.4.5 至 0.4.12 精简版可直接在原目录覆盖更新至 0.4.13，保留布局、分组和设置。已安装 0.4.1 完整版的用户需先卸载旧版，再安装精简版，避免混用两种运行库。
 
 确认安装或卸载时，通过退出事件请求正在运行的实例保存布局并恢复桌面。安装只迁移原先启用的栖格启动项。卸载前即使主实例已退出，也要检查 `restore-icons.pending`。标记仍在时中止卸载，保留恢复所需的程序和数据。详见[调试与恢复](#调试与恢复)。
 
@@ -101,7 +101,12 @@ dotnet --list-runtimes
 
 文件监视器收到快捷方式改名通知时，`Profile.RenameReference` 忽略原路径后追加 `~RF`、六位十六进制字符和 `.TMP` 的替换副本。真实改名应保留原顺序。`RepairShortcutReferences` 只修复已消失的替换副本，要求原快捷方式存在且没有被分组或排除。此流程只操作布局引用。
 
-- `Manager.BindDrag` 超过拖动阈值后创建一个 [DragPreview](../src/DragPreview.cs)，只展示当前图标。指针坐标和放置命中使用屏幕物理像素，预览窗口不激活、不接收鼠标。在丢失捕获时同时撤销源图标淡化、预览和目标高亮。
+- [TileSelection.cs](../src/TileSelection.cs) 中的 `IconCard` 统一绘制悬停和选中背景。格内从空白处开始框选，由当前窗格捕获鼠标，命中范围裁至可见内容。刷新时按路径保留仍存在的选中项。临时隐藏格子时清空选择。桌面未监听点击时，窗格失去焦点也会清空选择。
+- [Native.cs](../src/Native.cs) 中的 `DesktopWindow` 在首次显示前为窗格、图标、拖动预览和选框设置工具窗口标记。后两者还需要鼠标穿透。设置中心保留普通窗口行为。
+- [DesktopSelection.cs](../src/DesktopSelection.cs) 在接管期间有未分组图标时检查鼠标主键状态。只有从桌面空白处开始的拖动才会框选。选框是临时、无激活、鼠标穿透的窗口，排在格子和图标之间。Ctrl 反选和 Shift 追加使用起点快照，图标入格、移除及还原桌面时清理选中状态。
+- [DesktopGrid.cs](../src/DesktopGrid.cs) 在手动排列时先保留未移动图标的位置，再放置光标抓住的图标，最后按格内显示顺序寻找其他项目的邻近空位。自动排列和桌面排序继续按原有规则计算。
+- [ShellMenu.cs](../src/ShellMenu.cs) 用桌面视图构造多选菜单。包含非桌面项目时，创建临时 Shell 结果视图统一解析不同目录下的原件，关闭菜单后释放。若任何项目解析失败，则不执行操作。
+- `Manager.BindDrag` 超过拖动阈值后创建一个 [DragPreview](../src/DragPreview.cs)，多选时在图标角落显示数量。指针坐标和放置命中使用屏幕物理像素，预览窗口不激活、不接收鼠标。在丢失捕获时同时撤销源图标淡化、预览和目标高亮。
 - 外部拖入通过 `ExternalDrag` 判断 Link 或 Copy，与内部拖动共用 `DragHint`。亮边覆盖在内容上，不改变布局。只读映射不接收放置。
 - 毛玻璃使用全局布尔值和单格可空覆盖值。设置中心预览仅模糊背景图层。每个开启毛玻璃的桌面窗格下方有一个同尺寸、不可激活且鼠标穿透的背景窗口。用 Windows.UI.Composition 的 HostBackdropBrush 模糊背景，用 RectangleClip 按实际物理尺寸和 DPI 裁剪模糊层，收起时半径至多为当前高度的一半。窗格和背景在桌面排序中相邻。系统不支持时回退到着色背景。关闭开关或完全透明时清除效果和裁剪区域。
 

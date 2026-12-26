@@ -3,7 +3,7 @@ using AutomationProperties=System.Windows.Automation.AutomationProperties;
 
 namespace QiGe;
 
-internal sealed class TileWindow : Window {
+internal sealed partial class TileWindow : Window {
     internal const int Bar=44;
     internal readonly Tile Tile;
     internal readonly Profile Profile;
@@ -35,7 +35,7 @@ internal sealed class TileWindow : Window {
     Native.RectI before;
     double dragScale;
     bool moving,dragged,busy,menu,opening,closed,renameClick,editing;
-    public bool IsBusy=>moving||busy||menu||editing||resize.IsDragging||scroll.IsMouseCaptureWithin;
+    public bool IsBusy=>moving||busy||menu||editing||resize.IsDragging||surface.IsMouseCaptured||scroll.IsMouseCaptureWithin;
 
     // Keep the real HWND in the layout and Z-order checks without drawing
     // duplicate groups or intercepting input before Explorer hands over.
@@ -76,7 +76,10 @@ internal sealed class TileWindow : Window {
             e.Handled=true;EndEdit(e.Key==Key.Enter);
         };
         editor.LostKeyboardFocus+=(_,_)=>EndEdit(true);
-        Deactivated+=(_,_)=>EndEdit(true);
+        Deactivated+=(_,_)=>{
+            if(!Manager.WatchesDesktopSelection&&!IsBusy)Manager.ForgetPane(this);
+            EndEdit(true);
+        };
         PreviewMouseDown+=(_,_)=>{if(editing&&!editor.IsMouseOver)EndEdit(true);};
         var grab=Box(title,"Transparent",0,0);
         grab.Padding=new(1);
@@ -125,6 +128,7 @@ internal sealed class TileWindow : Window {
         surface.Padding=M(1,0,1,1);
         surface.MouseRightButtonUp+=(_,e)=>{if(!e.Handled){e.Handled=true;OpenMenu();}};
         Grid.SetRow(surface,1);frame.Children.Add(surface);
+        BindSelection();
         resize.Template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
           <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Thumb">
              <Grid Background="Transparent"><Path Data="M 3,12 L 12,3 M 8,12 L 12,8" Stroke="#90E1EFF5" StrokeThickness="1.4"/></Grid>
@@ -153,10 +157,10 @@ internal sealed class TileWindow : Window {
         shell=Box(frame,"Transparent",12,0);shell.ClipToBounds=true;Content=shell;
         shell.SizeChanged+=(_,_)=>ClipCorners();
         MouseEnter+=(_,_)=>Schedule();MouseLeave+=(_,_)=>Schedule();
-        SourceInitialized+=(_,_)=>{Hwnd=Native.Handle(this);HwndSource.FromHwnd(Hwnd)?.AddHook(WndProc);UpdateBackdrop();};
+        SourceInitialized+=(_,_)=>{Hwnd=Native.Handle(this);Native.DesktopWindow(Hwnd);HwndSource.FromHwnd(Hwnd)?.AddHook(WndProc);UpdateBackdrop();};
         Closing+=(_,_)=>{if(CaptureLayout())Manager.Changed();};
-        Closed+=(_,_)=>{closed=true;pending.Stop();Hwnd=0;backdrop.Dispose();};
-        IsVisibleChanged+=(_,_)=>{UpdateBackdrop();if(!IsVisible){pending.Stop();DragHint(false);}else Schedule();};
+        Closed+=(_,_)=>{closed=true;Manager.ForgetPane(this);pending.Stop();Hwnd=0;backdrop.Dispose();};
+        IsVisibleChanged+=(_,_)=>{UpdateBackdrop();if(!IsVisible){Manager.ForgetPane(this);pending.Stop();DragHint(false);}else Schedule();};
         AllowDrop=!tile.Mapped;
         PreviewDragEnter+=(sender,e)=>{
             DragOverTile(sender,e);
@@ -377,6 +381,8 @@ internal sealed class TileWindow : Window {
         resize.Visibility=Tile.Folded||Tile.Locked?Visibility.Collapsed:Visibility.Visible;
     }
     internal void Refresh(){
+        EndBand(true);
+        var keep=new HashSet<string>(SelectedPaths(),StringComparer.OrdinalIgnoreCase);
         pending.Stop();captions.Clear();Sync();items.Children.Clear();
         var files=Manager.Paths(Tile,out var err);
         if(files.Length==0||err!=null){
@@ -385,19 +391,22 @@ internal sealed class TileWindow : Window {
             hint.SetBinding(WidthProperty,new System.Windows.Data.Binding("ActualWidth"){Source=items});
             items.Children.Add(hint.Gap(22,12));
         }
-        foreach(var path in Files.Sorted(files,Tile.Sort).Take(500))
-            items.Children.Add(Entry(path,Files.Title(path)));
+        foreach(var path in Files.Sorted(files,Tile.Sort).Take(500)){
+            var card=Entry(path,Files.Title(path));
+            card.Mark(keep.Contains(path));items.Children.Add(card);
+        }
+        if(pivot!=null&&!Cards.Any(c=>c.Path==pivot))pivot=null;
         if(files.Length>500)items.Children.Add(Caption("当前显示前 500 项，请通过设置中心查找。",12));
         if(IsVisible)Schedule();
     }
     TextBlock Caption(string s,double size){
         var text=Txt(s,size,ink);text.Effect=label.Effect;captions.Add(text);return text;
     }
-    FrameworkElement Entry(string path,string name){
+    IconCard Entry(string path,string name){
         double size=Profile.FollowDesktopSize?Manager.DesktopIconPixels/VisualTreeHelper.GetDpi(this).DpiScaleX:Profile.IconSize;
         var icon=new Grid{Height=size+2,Width=size+4};
         var text=Caption(name,12);text.TextWrapping=TextWrapping.NoWrap;text.TextTrimming=TextTrimming.CharacterEllipsis;text.TextAlignment=TextAlignment.Center;
-        var entry=Box(Stack(icon,text.Gap(5)),"Transparent",7,5);
+        var entry=new IconCard(path,Stack(icon,text.Gap(5)),5);
         icon.Children.Add(Glyph("\uE8A5",size-2,"#A7D8E2"));
         var image=new Image{Width=size,Height=size,Stretch=Stretch.Uniform,SnapsToDevicePixels=true};
         RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
@@ -419,13 +428,11 @@ internal sealed class TileWindow : Window {
             icon.Children.Add(arrow);
         }
         entry.Width=Math.Max(74,size+(Profile.FollowDesktopSize?20:30));entry.Margin=new(1,3,1,3);entry.ToolTip=path;
-        entry.MouseEnter+=(_,_)=>entry.Background=B("#28FFFFFF");entry.MouseLeave+=(_,_)=>entry.Background=Brushes.Transparent;
-        if(!Tile.Mapped)Manager.BindDrag(entry,image,Tile,path);
-        else entry.MouseLeftButtonDown+=(_,e)=>{e.Handled=true;if(e.ClickCount==2)Native.Open(path);};
+        Manager.BindDrag(entry,image,this);
         entry.MouseRightButtonUp+=(_,e)=>{
             e.Handled=true;
             pending.Stop();menu=true;
-            try{ShellMenu.Show(this,path);}
+            try{ShellMenu.Show(this,SelectionFor(entry));}
             finally{menu=false;Schedule();}
         };
         return entry;

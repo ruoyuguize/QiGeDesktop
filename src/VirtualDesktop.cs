@@ -7,7 +7,7 @@ internal sealed partial class Manager {
     bool fallback,draggingItem;
     internal string? IconWarning {get;private set;}
     internal bool RestoreIcons(){
-        CancelWarmup();
+        StopSelection();CancelWarmup();
         if(!lease.Release())return false;
         ClearDrops();
         foreach(var icon in parked.Values)icon.Close();
@@ -55,11 +55,16 @@ internal sealed partial class Manager {
         if(oldSize!=DesktopIconPixels&&Config.FollowDesktopSize)
             foreach(var w in Windows)w.Refresh();
     }
-    bool ReadDesktopState(){
+    bool ReadDesktopState(out bool countChanged){
         var state=DesktopView.WithView(view=>{
             view.GetCurrentFolderFlags(out var flags);
-            return (hidden:(flags&0x1000)!=0,layout:DesktopView.Metrics(view,flags));
+            // FileSystemWatcher may run before Explorer drops a removed folder.
+            // Reuse this view query rather than enumerating all icons on a timer.
+            int count=-1;
+            if(Complete&&snapshot!=null)view.ItemCount(2,out count);
+            return (hidden:(flags&0x1000)!=0,layout:DesktopView.Metrics(view,flags),count);
         });
+        countChanged=state.count>=0&&snapshot!=null&&state.count!=snapshot.Length;
         ApplyMetrics(state.layout);
         return state.hidden;
     }
@@ -85,9 +90,10 @@ internal sealed partial class Manager {
         try{
             if(!lease.GuardReady)throw new InvalidOperationException("图标保护进程已退出。");
             var old=DesktopLayout;
-            bool hidden=pollCount%2==0&&!preparing?ReadDesktopState():DesktopView.Hidden();
+            bool countChanged=false;
+            bool hidden=pollCount%2==0&&!preparing?ReadDesktopState(out countChanged):DesktopView.Hidden();
             if(hidden){
-                if(old!=DesktopLayout){CancelWarmup();BeginWarmup();}
+                if(countChanged||old!=DesktopLayout){CancelWarmup();BeginWarmup();}
                 return;
             }
             // Explorer's “Show desktop icons” clears FWF_NOICONS. Drop the old
@@ -164,7 +170,7 @@ internal sealed partial class Manager {
             try{
                 await Task.Delay(90);
                 var handle=Native.Handle(preview);
-                if(!Native.GetWindowRect(handle,out var a)||!Native.IsWindowVisible(handle)||image.Source==null)
+                if(!Native.IsDesktopTool(handle)||!Native.GetWindowRect(handle,out var a)||!Native.IsWindowVisible(handle)||image.Source==null)
                     throw new InvalidOperationException("预览未显示或缺少图片。");
                 var end=new Native.Pt(start.X+80,start.Y);
                 preview.Follow(end);
@@ -184,6 +190,9 @@ internal sealed partial class Manager {
             if(!Complete||!DesktopView.Hidden()||loose.Count!=snapshot.Length-1||loose.ContainsKey(selected.Path))
                 throw new InvalidOperationException(IconWarning??"虚拟图标替换失败");
             Report("已分组 1 个，未分组图标独立显示 "+loose.Count+" 个");
+            if(Windows.Any(w=>!Native.IsDesktopTool(w.Hwnd))||loose.Values.Any(i=>!Native.IsDesktopTool(i.Hwnd)))
+                throw new InvalidOperationException("桌面图标或窗格缺少工具窗口标志");
+            Report($"已核对 {Windows.Count} 个窗格和 {loose.Count} 个图标的 Alt+Tab 排除标志。");
             var own=loose.Values.Select(i=>i.Hwnd).ToHashSet();
             int hit=0,total=0;
             var rects=new List<Native.RectI>();
@@ -267,6 +276,14 @@ internal sealed partial class Manager {
             if(!Complete||!DesktopView.Hidden()||loose.ContainsKey(selected.Path)||loose.Count!=snapshot.Length-1)
                 throw new InvalidOperationException(IconWarning??"系统重新显示图标后未恢复去重。");
             Report("重新显示原生图标后自动恢复去重，已入格快捷方式未重复出现。");
+            // Simulate a stale view after a directory removal with no later notification.
+            int priorReads=SnapshotReads;
+            this.snapshot=this.snapshot!.Append(snapshot[0]).ToArray();
+            CheckIcons();await warmTask.WaitAsync(TimeSpan.FromSeconds(10));
+            if(!Complete||SnapshotReads<=priorReads||this.snapshot?.Length!=snapshot.Length||
+               loose.Count!=snapshot.Length-1)throw new InvalidOperationException("桌面项目数量变化未自动刷新");
+            Report("模拟移除目录后图标快照滞后，已按资源管理器数量自动刷新。");
+            await CheckDesktopSelection(tile,Report);
             await CheckDesktopSort(tile,selected.Path,Report);
             tile.Locked=true;
             var title=tile.Title;
@@ -336,6 +353,7 @@ internal sealed partial class Manager {
         SetDesktopSort("name",false);
         await warmTask.WaitAsync(TimeSpan.FromSeconds(10));await handover;
         VisualOrder();
+        await CheckDesktopSelection(tile,report);
         Config.Assign(tile,selected);SyncVirtual();VisualOrder();
         SetDesktopSort("system",false);
         await warmTask.WaitAsync(TimeSpan.FromSeconds(10));
@@ -394,7 +412,7 @@ internal sealed partial class Manager {
     async Task PrepareDesktop(int id,bool incomingDrop){
         preparing=true;
         try{
-            waitingForExplorer=!Complete&&ReadDesktopState();
+            waitingForExplorer=!Complete&&ReadDesktopState(out _);
             if(waitingForExplorer){FinishStartup();return;}
             // Start the guard in parallel with the first desktop read.
             if(Starting)lease.Prepare();
@@ -454,7 +472,9 @@ internal sealed partial class Manager {
     }
     LooseIcon NewIcon(DesktopGlyph g){IconCreations++;return new LooseIcon(this,g);}
     void Park(string path){
+        SetSelected(path,false);
         if(!loose.Remove(path,out var icon))return;
+        if(loose.Count==0)StopSelection();
         icon.Hide();parked[path]=icon;lastPark=Platform.GetTickCount64();
     }
     void SyncVirtual(){
@@ -465,7 +485,9 @@ internal sealed partial class Manager {
             if(snapshot==null){BeginWarmup();return;}
             var grouped=GroupedPaths();
             var keep=Remainder(snapshot,grouped);
+            EndSelection(true);
             if(!Config.SortsDesktop&&keep.Length==snapshot.Length){
+                StopSelection();
                 transition++;
                 if(!lease.Release())throw new IOException("系统图标还原失败。");
                 ClearDrops();
@@ -476,7 +498,7 @@ internal sealed partial class Manager {
             var names=keep.Select(g=>g.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach(var key in loose.Keys.Where(k=>!names.Contains(k)).ToArray()){
                 if(grouped.Contains(key))Park(key);
-                else{loose[key].Close();loose.Remove(key);}
+                else{SetSelected(key,false);loose[key].Close();loose.Remove(key);}
             }
             bool first=!Complete;
             var timing=Stopwatch.StartNew();
@@ -502,6 +524,7 @@ internal sealed partial class Manager {
                 throw new InvalidOperationException("桌面环境正在切换。");
             var valid=timing.Elapsed.TotalMilliseconds;
             if(first)handover=CompleteHandover(++transition,timing,show,layer,valid);
+            else WatchSelection();
         }catch(Exception e){BackToNative(e);}
     }
     async Task CompleteHandover(int id,Stopwatch clock,double show,double layer,double valid){
@@ -515,7 +538,7 @@ internal sealed partial class Manager {
                Windows.Any(w=>!w.IsVisible||!Native.IsWindowVisible(w.Hwnd)))
                 throw new InvalidOperationException("切换时桌面环境发生变化。");
             if(!Layer())return;
-            lease.Acquire();Reconciled();
+            lease.Acquire();WatchSelection();Reconciled();
             profileSwitch=$"图标就位 {show:F1} ms，层级 {layer-show:F1} ms，核验 {valid-layer:F1} ms，渲染和系统切换 {clock.Elapsed.TotalMilliseconds-valid:F1} ms";
             Settings?.RefreshCounts();
         }catch(Exception e){BackToNative(e);}
@@ -553,9 +576,13 @@ internal sealed partial class Manager {
     }
     // Capture starts on one of our own items and ends on release. A blank
     // desktop drop unlinks only; other applications never receive file data.
-    internal void BindDrag(FrameworkElement item,Image image,Tile? from,string path){
+    internal static bool OpenOnClick(int clicks,ModifierKeys keys)=>clicks==2&&keys==ModifierKeys.None;
+    internal void BindDrag(IconCard item,Image image,TileWindow? pane){
+        var from=pane?.Tile;
+        string path=item.Path;
         Native.Pt? press=null;
-        bool dragging=false;
+        bool dragging=false,collapse=false;
+        string[] dragPaths=Array.Empty<string>();
         TileWindow? hover=null;
         DragPreview? preview=null;
         Window? source=null;
@@ -573,7 +600,7 @@ internal sealed partial class Manager {
                 ToolTipService.SetIsEnabled(item,true);
                 preview?.Close();preview=null;
             }
-            press=null;dragging=false;item.ClearValue(FrameworkElement.CursorProperty);
+            press=null;dragging=false;collapse=false;dragPaths=Array.Empty<string>();item.ClearValue(FrameworkElement.CursorProperty);
             hover?.DragHint(false);hover=null;
         }
         TileWindow? At(Native.Pt p){
@@ -582,9 +609,13 @@ internal sealed partial class Manager {
         }
         item.MouseLeftButtonDown+=(_,e)=>{
             e.Handled=true;
-            if(e.ClickCount==2){Native.Open(path);return;}
+            var keys=SelectionKeys();
+            collapse=pane!=null?pane.PressIcon(item,keys):PressIcon(path,keys);
+            if(!item.Marked)return;
+            if(OpenOnClick(e.ClickCount,keys)){Native.Open(path);return;}
             var owner=Window.GetWindow(item);
             owner?.Activate();
+            if(pane!=null)pane.Focus();
             if(Native.GetCursorPos(out var p)&&item.CaptureMouse()){
                 press=p;source=owner;
                 if(source!=null)source.PreviewKeyDown+=Cancel;
@@ -593,12 +624,14 @@ internal sealed partial class Manager {
         item.MouseMove+=(_,e)=>{
             if(press==null)return;
             if(e.LeftButton!=MouseButtonState.Pressed){item.ReleaseMouseCapture();return;}
+            if(from?.Mapped==true)return;
             if(!Native.GetCursorPos(out var p))return;
             if(!dragging&&Math.Abs(p.X-press.Value.X)<5&&Math.Abs(p.Y-press.Value.Y)<5)return;
             if(!dragging){
                 draggingItem=dragging=true;
                 ToolTipService.SetIsEnabled(item,false);
-                preview=new DragPreview(path,image,p);
+                dragPaths=pane!=null?pane.SelectionFor(item):SelectionFor(path);
+                preview=new DragPreview(path,image,p,dragPaths.Length);
                 item.Opacity=.4;
             }else preview?.Follow(p);
             var next=At(p);
@@ -612,13 +645,20 @@ internal sealed partial class Manager {
             e.Handled=true;
             bool finish=Native.GetCursorPos(out var p)&&dragging;
             var target=finish?At(p):null;
+            var paths=dragPaths;
+            if(!dragging&&collapse){
+                if(pane!=null)pane.SelectOnly(item);else SelectOnly(path);
+            }
             item.ReleaseMouseCapture();
             if(!finish||Paused||quitting)return;
             if(target!=null){
                 if(target.Tile==from)return;
-                LinkItems(target.Tile,new[]{path},out var error);
+                LinkItems(target.Tile,paths,out var error);
                 if(error.Length>0)Warn(error);
-            }else if(IsIconDropPoint(p))DropOnDesktop(from,path,p);
+            }else if(IsIconDropPoint(p)){
+                if(from==null)MoveSelection(paths,path,p);
+                else DropOnDesktop(from,path,p,paths);
+            }
         };
     }
     bool IsIconDropPoint(Native.Pt p){
@@ -650,6 +690,9 @@ internal sealed class LooseIcon:Window {
     readonly TextBlock symbol;
     readonly TextBlock name;
     readonly string path;
+    readonly IconCard card;
+    internal bool Marked=>card.Marked;
+    internal void Mark(bool value)=>card.Mark(value);
     internal void ReloadIcon()=>Files.FillIcon(image,path,symbol,owner.DesktopIconPixels);
     DesktopMetrics layout;
     DesktopGlyph? last;
@@ -674,17 +717,14 @@ internal sealed class LooseIcon:Window {
         name.Effect=new System.Windows.Media.Effects.DropShadowEffect{ShadowDepth=1,BlurRadius=3,Opacity=1};
         grid.Background=B("#01000000");grid.HorizontalAlignment=HorizontalAlignment.Center;
         name.HorizontalAlignment=HorizontalAlignment.Center;name.Background=B("#01000000");
-        var card=Box(Stack(grid,name.Gap(2)),"Transparent",5,0);
-        card.ToolTip=glyph.Name;
-        card.MouseEnter+=(_,_)=>grid.Background=B("#38FFFFFF");
-        card.MouseLeave+=(_,_)=>grid.Background=B("#01000000");
-        manager.BindDrag(card,image,null,glyph.Path);
+        card=new IconCard(path,Stack(grid,name.Gap(2))){ToolTip=glyph.Name};
+        manager.BindDrag(card,image,null);
         card.MouseRightButtonUp+=(_,e)=>{
             e.Handled=true;
-            ShellMenu.Show(this,path);
+            ShellMenu.Show(this,manager.SelectionFor(path));
         };
         Content=card;
-        SourceInitialized+=(_,_)=>{Hwnd=Native.Handle(this);HwndSource.FromHwnd(Hwnd)?.AddHook(NoActivate);};
+        SourceInitialized+=(_,_)=>{Hwnd=Native.Handle(this);Native.DesktopWindow(Hwnd);HwndSource.FromHwnd(Hwnd)?.AddHook(NoActivate);};
         Closed+=(_,_)=>Hwnd=0;
     }
     static nint NoActivate(nint h,int msg,nint wp,nint lp,ref bool handled){

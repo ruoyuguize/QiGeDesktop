@@ -19,6 +19,12 @@ internal static class Checks {
         dynamic creator=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true)!)!;
         dynamic shortcut=creator.CreateShortcut(link);shortcut.TargetPath=doc;shortcut.Save();
         var linkBytes=File.ReadAllBytes(link);var originalTime=File.GetLastWriteTimeUtc(doc);
+        void CheckMenu(string[] selection,string name){
+            try{expect(ShellMenu.Build(selection,0,default)>0,name);}
+            catch(Exception ex){expect(false,$"{name} 0x{ex.HResult:X8} {ex.Message}");}
+        }
+        CheckMenu(new[]{doc,link},"格内多项原生菜单覆盖同目录的文件和快捷方式");
+        CheckMenu(new[]{doc,elsewhere},"格内多项原生菜单覆盖跨目录的同名文件");
         var refs=Profile.New();var paths=refs.Tiles[0].Paths;
         paths.AddRange(new[]{doc,link,elsewhere});
         var swap=link+"~RF8dfe28.TMP";
@@ -87,6 +93,9 @@ internal static class Checks {
         expect(tile.Locked&&AutomationProperties.GetName(button)=="解锁名称、位置和大小"&&!resize.IsVisible&&CenteredHeader(window),
                "点击锁定后隐藏缩放手柄，标题居中且无数字");
         SavePicture((Border)window.Content,Path.Combine(output,"locked-tile.png"));
+        window.CheckSelection(expect);
+        SavePicture((Border)window.Content,Path.Combine(output,"selected-tile.png"));
+        window.ClearIcons();
         var original=tile.Title;
         window.BeginEdit();manager.Rename(tile,"不可改名");
         expect(tile.Title==original&&Children<TextBox>(window).All(x=>!x.IsVisible),"锁定后无法从标题或管理器改名");
@@ -347,7 +356,7 @@ internal static class Checks {
         Directory.CreateDirectory(work);Store.Dir=Path.Combine(work,"配置");
         TileFiles.LegacyRoot=Path.Combine(work,"旧格子");
         var log=Path.Combine(output,"verification.txt");
-        File.WriteAllText(log,"栖格桌面 0.4.10    "+DateTime.Now+"\n");
+        File.WriteAllText(log,"栖格桌面 0.4.13    "+DateTime.Now+"\n");
         int failures=0;
         void Report(string line)=>File.AppendAllText(log,line+Environment.NewLine);
         void Expect(bool success,string name){Report((success?"PASS ":"FAIL ")+name);if(!success)failures++;}
@@ -358,6 +367,15 @@ internal static class Checks {
             TileAlignment.Checks(Expect);
             GridChecks(Expect);
             SortChecks(work,Expect);
+            var forward=Manager.SelectionArea(new(-106,-80),new(43,76));
+            Expect(forward==Manager.SelectionArea(new(43,76),new(-106,-80))&&forward.Contains(-106,-80)&&forward.Contains(43,76),
+                "框选正向和反向含首尾像素，跨越双屏负坐标");
+            Expect(Manager.InSelection(false,true,ModifierKeys.None)&&!Manager.InSelection(true,false,ModifierKeys.None),
+                "普通框选随选择范围收缩");
+            Expect(Manager.InSelection(true,false,ModifierKeys.Shift)&&Manager.InSelection(false,true,ModifierKeys.Shift),
+                "Shift 框选只追加");
+            Expect(!Manager.InSelection(true,true,ModifierKeys.Control)&&Manager.InSelection(true,false,ModifierKeys.Control)&&
+                Manager.InSelection(false,true,ModifierKeys.Control),"Ctrl 框选以原集合为准反选");
             Expect(p.OpenMs==60&&p.SnapTiles,"默认悬停展开 60 毫秒，启用格子对齐");
             var oldLayout=Path.Combine(work,"0.3.json");
             File.WriteAllText(oldLayout,"{\"OpenMs\":300,\"Tiles\":[]}");
@@ -445,6 +463,10 @@ internal static class Checks {
             Expect(styled.Tiles.All(t=>styled.OpacityOf(t)==70)&&styled.Tiles[1].Radius==27,"统一调整透明度保留独立圆角");
             SavePicture((FrameworkElement)settings.Content,Path.Combine(output,"appearance.png"));
             settings.Close();
+            manager.CheckGroupDrop(Expect);
+            Expect(Manager.OpenOnClick(2,ModifierKeys.None)&&!Manager.OpenOnClick(1,ModifierKeys.None)&&
+                !Manager.OpenOnClick(2,ModifierKeys.Shift)&&!Manager.OpenOnClick(2,ModifierKeys.Control),
+                "修饰键多选不会误触双击打开");
             manager.LoadTestMetrics();
             var standalone=new Tile{Title="文件测试",Width=310,Height=190,Auto=false,Paths=new(){fn}};
             var real=new TileWindow(standalone,manager.Config,manager,staged:true);
@@ -471,6 +493,7 @@ internal static class Checks {
             var label=Children<TextBlock>(real).First(c=>c.Text==standalone.Title);
             Expect(Math.Abs(label.TranslatePoint(new(label.ActualWidth/2,0),real).X-real.ActualWidth/2)<1.5,"标题以格子中心线对齐");
             real.BeginEdit();var editor=Children<TextBox>(real).Single();editor.Text="新名字";real.EndEdit(true);
+            Expect(Native.IsDesktopTool(real.Hwnd)&&editor.Visibility==Visibility.Collapsed,"重命名后窗格保持 Alt+Tab 排除标记");
             Expect(standalone.Title=="新名字"&&label.Text==standalone.Title,"标题原位改名提交");
             real.BeginEdit();editor.Text="取消";real.EndEdit(false);
             Expect(standalone.Title=="新名字"&&editor.Visibility==Visibility.Collapsed,"取消编辑保留原标题");
@@ -496,12 +519,34 @@ internal static class Checks {
                 reopened.Close();
             }
             await EdgeChecks(real,output,Expect);
+            mapping.Folded=false;mapping.Auto=false;
+            var mapped=new TileWindow(mapping,p,manager);
+            try{
+                mapped.Show();mapped.UpdateLayout();
+                var entry=Children<IconCard>(mapped).First();
+                entry.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){
+                    RoutedEvent=UIElement.MouseLeftButtonDownEvent});
+                entry.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){
+                    RoutedEvent=UIElement.MouseLeftButtonUpEvent});
+                Expect(entry.Marked&&!mapped.AllowDrop&&mapped.SelectedPaths().Single()==entry.Path,"只读映射格内选择保留，不接受拖放");
+                real.SelectOnly(Children<IconCard>(real).First());
+                Expect(!entry.Marked&&real.SelectedPaths().Single()==fn,"切换格子只保留当前格内选择");
+                real.Refresh();real.UpdateLayout();
+                Expect(real.SelectedPaths().Single()==fn,"刷新保留仍存在的选中项");
+                real.Hide();real.Show();real.UpdateLayout();
+                Expect(real.SelectedPaths().Length==0,"窗格隐藏后再显示不会残留旧选择");
+                real.SelectOnly(real.Cards.First());
+                real.CheckDeactivation(Expect);
+                real.SelectOnly(real.Cards.First());
+                standalone.Paths.Clear();real.Refresh();
+                Expect(real.SelectedPaths().Length==0,"刷新移除已经离开的选中项");
+            }finally{mapped.Close();}
             real.Close();
             await ScrollChecks(manager,work,output,Expect);
             manager.Start(false);await Task.Delay(300);
             Expect(manager.Settings==null||manager.Conflict,"普通启动不弹设置中心");
             manager.ShowSettings();
-            Expect(manager.Settings?.IsVisible==true&&manager.Settings.ShowInTaskbar,"设置中心显示任务栏图标");
+            Expect(manager.Settings?.IsVisible==true&&manager.Settings.ShowInTaskbar&&!Native.IsDesktopTool(Native.Handle(manager.Settings)),"设置中心显示任务栏图标，保留窗口切换入口");
             SavePicture((FrameworkElement)manager.Settings!.Content,Path.Combine(output,"home.png"));
             manager.Settings.Close();manager.ShowSettings(2);
             Expect(manager.Settings?.IsVisible==true,"关闭和再次打开设置中心");
@@ -515,10 +560,64 @@ internal static class Checks {
 }
 
 
+internal sealed partial class TileWindow {
+    internal void CheckDeactivation(Action<bool,string> expect){
+        OnDeactivated(EventArgs.Empty);
+        expect(SelectedPaths().Length==0,"无桌面点击监听时失去焦点清除格内选择");
+    }
+    internal void CheckSelection(Action<bool,string> expect){
+        var list=Cards.ToArray();
+        var first=list[0];
+        first.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){
+            RoutedEvent=UIElement.MouseLeftButtonDownEvent});
+        first.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){
+            RoutedEvent=UIElement.MouseLeftButtonUpEvent});
+        first.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=MouseLeaveEvent});
+        expect(first.Marked&&first.Background==B("#28FFFFFF")&&first.CornerRadius.TopLeft==7&&
+            !first.IsMouseCaptured&&SelectedPaths().Length==1,"锁定格内单击选中，移出后保留原悬停圆角高亮");
+        PressIcon(list[2],ModifierKeys.Shift);
+        expect(SelectedPaths().SequenceEqual(list.Take(3).Select(x=>x.Path)),"格内选择按显示顺序 Shift 连选");
+        PressIcon(list[1],ModifierKeys.Control);
+        expect(PressIcon(first,ModifierKeys.None)&&SelectionFor(first).SequenceEqual(new[]{first.Path,list[2].Path}),
+            "Ctrl 切换后拖动或右键保留多选项");
+        var end=list[1].TranslatePoint(new Point(list[1].ActualWidth/2,first.ActualHeight/2),surface);
+        BeginBand(new Point(),ModifierKeys.None);UpdateBand(end);
+        expect(band.IsVisible&&SelectedPaths().SequenceEqual(list.Take(2).Select(x=>x.Path)),"格内框选命中前两项");
+        EndBand(true);
+        expect(!band.IsVisible&&first.Marked&&!list[1].Marked&&list[2].Marked,"取消格内框选恢复之前的选择");
+        BeginBand(new Point(),ModifierKeys.None);EndBand(false);
+        expect(SelectedPaths().Length==0,"格内单击空白清空选中项");
+        BeginBand(new Point(),ModifierKeys.None);UpdateBand(new Point(surface.ActualWidth,3));EndBand(false);
+        expect(SelectedPaths().Length==0,"框选窗格留白不会命中滚动区域外的内容");
+        BeginBand(new Point(),ModifierKeys.None);UpdateBand(end);EndBand(false);
+        expect(first.Marked&&list[1].Marked&&!band.IsVisible,"松开后隐藏选框并保留选中项");
+    }
+}
+
 // This partial class is excluded from release builds. Exercise the real
 // failure path without acquiring a lease or modifying Explorer's icon flags.
 internal sealed partial class Manager {
     internal void LoadTestMetrics()=>DesktopLayout=DesktopView.ReadMetrics();
+    internal void CheckGroupDrop(Action<bool,string> expect){
+        var area=Forms.Screen.AllScreens.Last().WorkingArea;
+        var native=new[]{new DesktopGlyph("a","A",area.Left+12,area.Top+4),
+            new DesktopGlyph("b","B",area.Left+12,area.Top+102),
+            new DesktopGlyph("c","C",area.Left+12,area.Top+200)};
+        var center=new Native.Pt(area.Left+area.Width/2,area.Top+area.Height/2);
+        foreach(bool snap in new[]{false,true}){
+            DesktopLayout=DesktopMetrics.Default with{Snap=snap,Auto=false};
+            QueueDrop("b",new[]{"a","b","c"},center);
+            var result=ArrangeIcons(native,native);
+            long Distance(DesktopGlyph g){
+                long dx=g.X+24-center.X,dy=g.Y+24-center.Y;
+                return dx*dx+dy*dy;
+            }
+            expect(result.Select(g=>(g.X,g.Y)).Distinct().Count()==3&&result.All(g=>area.Contains(g.X,g.Y)&&Distance(g)<200*200)
+                &&Distance(result[1])==result.Min(Distance),"批量拖回靠近落点且优先放置抓取项，网格吸附 "+snap);
+            expect(result.SequenceEqual(ArrangeIcons(native,native)),"批量拖回后重新排列位置稳定，网格吸附 "+snap);
+            ClearDrops();
+        }
+    }
     internal async Task CheckLayerRetry(string path,nint tile,Action<bool,string> expect){
         if(!Preview||testingDesktop||Complete)throw new InvalidOperationException();
         host=Native.DesktopHost();
@@ -530,6 +629,10 @@ internal sealed partial class Manager {
             snapshot=new[]{glyph};
             loose.Add(path,icon);icon.Show();icon.Place(glyph);
             var handle=icon.Hwnd;
+            var card=(IconCard)icon.Content;
+            PressIcon(path,ModifierKeys.None);
+            expect(icon.Marked&&card.CornerRadius.TopLeft==7&&card.Background==B("#28FFFFFF"),"桌面图标高亮与格内一致，单层半透明圆角");
+            ClearSelection();
             var order=new List<nint>{tile,handle};
             expect(Native.ArrangeDesktop(host,order,out _)&&Native.GetWindow(host,3)==handle&&
                 Native.GetWindow(handle,3)==tile,"新增图标位于窗格和桌面之间");
@@ -548,6 +651,7 @@ internal sealed partial class Manager {
                 }else layerRetry.Stop();
                 parked.Remove(path);loose.Add(path,icon);icon.Show();
             }
+            expect(Native.IsDesktopTool(handle)&&Native.IsDesktopTool(tile),"隐藏再显示的图标与窗格均有 Alt+Tab 排除标记");
             expect(LayerRetryMs(layerAttempts)==0&&IconCreations==count,"连续失败有上限，重试没有重建窗口");
             HandleLayerFailure(1400);
             expect(fallback&&!Complete&&!layerRetry.IsEnabled&&loose.Count==0&&parked.Count==0&&icon.Hwnd==0,

@@ -36,7 +36,7 @@ internal static class DesktopSnapshot {
             return hr==0&&ptr!=0?Marshal.PtrToStringUni(ptr):null;
         }finally{Marshal.FreeCoTaskMem(ptr);}
     }
-    static string ItemPath(DesktopView.IShellItem? item,nint pidl,string[] roots){
+    internal static string ItemPath(DesktopView.IShellItem? item,nint pidl,string[] roots){
         string? parsing=Name(item,pidl,AbsoluteParsing);
         if(parsing!=null&&parsing.StartsWith("shell:",StringComparison.OrdinalIgnoreCase))parsing=parsing.Substring(6);
         if(parsing!=null&&parsing.StartsWith("::",StringComparison.Ordinal)&&Guid.TryParse(parsing.Substring(2),out var id))

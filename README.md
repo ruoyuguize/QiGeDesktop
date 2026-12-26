@@ -2,7 +2,7 @@
 
 把文件、文件夹和快捷方式拖进可收起的格子，原件留在原处。**支持 Wallpaper Engine 交互壁纸**，格子之间的空白和收起后露出的区域可以继续点击、拖动。
 
-**[下载安装版 · Windows 11 x64](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.10/QiGeDesktop-0.4.10-Setup-x64.exe)**　·　[便携版 ZIP](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.10/QiGeDesktop-0.4.10-win-x64.zip)　·　[发布说明 v0.4.10](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.4.10)　·　[使用说明](docs/USAGE.md)
+**[下载安装版 · Windows 11 x64](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.13/QiGeDesktop-0.4.13-Setup-x64.exe)**　·　[便携版 ZIP](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.13/QiGeDesktop-0.4.13-win-x64.zip)　·　[发布说明 v0.4.13](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.4.13)　·　[使用说明](docs/USAGE.md)
 
 ## 为什么做栖格
 
@@ -10,11 +10,11 @@
 
 这是一个独立的个人项目，与腾讯和 Wallpaper Engine 官方均无隶属关系。我会根据自己的使用需求更新。欢迎在 [Issues](https://github.com/ruoyuguize/QiGeDesktop/issues) 分享使用体验，反馈问题时请隐去用户名、文件路径和私人桌面内容。
 
-![栖格桌面 0.4.10 格子外观设置，支持单独调整颜色、毛玻璃、背景透明度和圆角](docs/images/appearance.png)
+![栖格桌面 0.4.13 格子外观设置，支持单独调整颜色、毛玻璃、背景透明度和圆角](docs/images/appearance.png)
 
 ## 开始使用
 
-适用于 Windows 11 x64。精简版使用系统自带的 .NET Framework 4.8 或更高版本，其余依赖随包提供。无需另装 .NET 10。当前版本未签名，可用 [SHA256SUMS.txt](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.10/SHA256SUMS.txt) 核对下载文件。
+适用于 Windows 11 x64。精简版使用系统自带的 .NET Framework 4.8 或更高版本，其余依赖随包提供。无需另装 .NET 10。当前版本未签名，可用 [SHA256SUMS.txt](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.13/SHA256SUMS.txt) 核对下载文件。
 
 **如果已经安装 0.4.1 完整版**，请先在 Windows 的“已安装的应用”中卸载旧版。布局、分组和原文件会保留。
 
@@ -23,7 +23,17 @@
 3. 把文件拖入格子，跨格拖动可改变分组。要解除分组，拖回桌面空白处即可。**右键图标使用 Windows 文件菜单，其中的删除操作会作用于原件。**
 4. 右键格子标题或格内空白处可打开设置中心或退出。默认按 `Ctrl + Alt + G` 临时还原桌面，再按一次恢复格子。
 
-已安装 0.4.5 至 0.4.9 精简版时，可以直接覆盖安装到原目录，布局、分组和设置都会保留。建议先在“备份与恢复”中导出布局。导出的 JSON 包含路径和设置，原文件请另行备份。
+已安装 0.4.5 至 0.4.12 精简版时，可以直接覆盖安装到原目录，布局、分组和设置都会保留。建议先在“备份与恢复”中导出布局。导出的 JSON 包含路径和设置，原文件请另行备份。
+
+## 框选和批量整理
+
+在桌面或格子里的空白处按住鼠标左键拖动即可框选。选中的图标会保留半透明圆角高亮。按 `Alt + Tab` 切换应用时，格子和图标不会单独占用缩略图，打开的设置中心仍可正常切换。
+
+![锁定的格子中同时选中两个项目](docs/images/selected-tile.png)
+
+- 按住 `Ctrl` 点击可逐项切换选择。格内按住 `Shift` 点击可连续选择，桌面上按住 `Shift` 可追加选择。
+- 在普通格子之间拖动选中项可以批量更改分组。拖回桌面可解除分组。手动排列时，桌面项目会优先放在鼠标松开处附近的空位。
+- 拖动中按 `Esc` 取消，单击空白处清空选择。右键选中项可打开 Windows 多项目菜单。**删除命令作用于选中的原件，映射文件夹中的项目也一样。**
 
 ## 排列未入格的桌面图标
 
@@ -63,7 +73,7 @@
 | 固定格子 | 点击左上角的锁，禁止改名、移动和缩放。再次点击解锁。锁定不影响文件拖放 |
 | 改名和调整外观 | 解锁后单击居中的标题改名。右键选择“格子外观…”调整颜色、透明度和圆角 |
 | 调整展开速度 | 在“壁纸交互”中选择立即展开或设置悬停延时，默认 60 毫秒 |
-| 分类和查找 | 先预览分类规则再应用，支持只读映射文件夹和按名称查找 |
+| 分类和查找 | 先预览分类规则再应用，支持映射文件夹和按名称查找 |
 | 临时还原桌面 | 默认按 `Ctrl + Alt + G` 隐藏格子并恢复系统图标，再按一次返回 |
 | 开机自启 | 在“启动设置”中开启，默认关闭 |
 

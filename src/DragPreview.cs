@@ -3,14 +3,10 @@ namespace QiGe;
 // A single small, non-activating window lives only for the duration of a drag.
 // It must not take capture or take part in WindowFromPoint target selection.
 internal sealed class DragPreview : Window {
-    [DllImport("user32.dll",EntryPoint="GetWindowLongPtrW")]
-    static extern nint GetStyle(nint hwnd,int index);
-    [DllImport("user32.dll",EntryPoint="SetWindowLongPtrW")]
-    static extern nint SetStyle(nint hwnd,int index,nint value);
     readonly nint hwnd;
     readonly Image icon;
     readonly double pixels;
-    internal DragPreview(string path,Image original,Native.Pt start){
+    internal DragPreview(string path,Image original,Native.Pt start,int count=1){
         Title="栖格拖动预览";
         WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;
         AllowsTransparency=true;Background=Brushes.Transparent;
@@ -29,14 +25,19 @@ internal sealed class DragPreview : Window {
             Files.FillIcon(icon,path,empty,(int)Math.Round(pixels));
         }
         art.Children.Add(icon);
+        if(count>1){
+            var badge=Box(Txt(count.ToString(),12,"White",true),"#1166AE",9,3);
+            badge.HorizontalAlignment=HorizontalAlignment.Right;
+            badge.VerticalAlignment=VerticalAlignment.Bottom;
+            art.Children.Add(badge);
+        }
         Content=art;
         hwnd=new WindowInteropHelper(this).EnsureHandle();
         DpiChanged+=(_,e)=>{
             icon.Width=icon.Height=pixels/e.NewDpi.DpiScaleX;
             Width=Height=icon.Width+12;
         };
-        const int exStyle=-20;
-        SetStyle(hwnd,exStyle,GetStyle(hwnd,exStyle)|0x080000A0); // NOACTIVATE | TOOLWINDOW | TRANSPARENT
+        Native.DesktopWindow(hwnd,passThrough:true);
         var scale=Math.Max(1,Native.GetDpiForWindow(hwnd)/96d);
         Left=(start.X+10)/scale;Top=(start.Y+10)/scale;
         Show();

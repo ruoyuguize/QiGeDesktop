@@ -33,6 +33,19 @@ internal static class Native {
     [DllImport("user32.dll")] internal static extern bool DestroyIcon(nint icon);
     [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(nint hwnd);
     internal static nint Handle(Window w)=>new WindowInteropHelper(w).Handle;
+    [DllImport("user32.dll",EntryPoint="GetWindowLongPtrW")]
+    static extern nint GetStyle(nint hwnd,int index);
+    [DllImport("user32.dll",EntryPoint="SetWindowLongPtrW")]
+    static extern nint SetStyle(nint hwnd,int index,nint value);
+    const int ExStyle=-20,ToolWindow=0x80,AppWindow=0x40000;
+    // Apply before the first Show. Interactive tiles still need activation
+    // for renaming, mouse capture and the native Shell menu.
+    internal static void DesktopWindow(nint hwnd,bool passThrough=false){
+        var style=(GetStyle(hwnd,ExStyle)|ToolWindow)&~AppWindow;
+        if(passThrough)style|=0x08000020; // NOACTIVATE | TRANSPARENT
+        SetStyle(hwnd,ExStyle,style);
+    }
+    internal static bool IsDesktopTool(nint hwnd)=>(GetStyle(hwnd,ExStyle)&(ToolWindow|AppWindow))==ToolWindow;
     internal static string TileStatus(){
         if(!File.Exists(Store.Config))return "No saved layout";
         var profile=Store.Read(Store.Config);
@@ -41,7 +54,7 @@ internal static class Native {
         nint bg=0;
         while((bg=FindWindowEx(0,bg,null,"栖格背景"))!=0&&glass.Add(bg)){}
         int aligned=0,frosted=expected.Count(t=>profile.FrostedOf(t)&&profile.OpacityOf(t)>0);
-        var found=new HashSet<nint>();int visible=0,placed=0;
+        var found=new HashSet<nint>();int visible=0,placed=0,tools=0;
         var positions=new List<string>();
         foreach(var tile in expected){
             nint w=0;
@@ -55,6 +68,7 @@ internal static class Native {
                 found.Add(w);
                 if(IsWindowVisible(w)&&!IsIconic(w)){
                     visible++;
+                    if(IsDesktopTool(w))tools++;
                     if(GetWindowRect(w,out var r)&&r.W>0&&r.H>0&&Forms.Screen.AllScreens.Any(s=>
                             s.WorkingArea.IntersectsWith(new System.Drawing.Rectangle(r.L,r.T,r.W,r.H)))){
                             placed++;
@@ -74,7 +88,7 @@ internal static class Native {
             }
         }
         return $"Tiles = {expected.Count} Visible = {visible} OnScreen = {placed}\nPositions = {string.Join(" ",positions)}\n"+
-            $"Frosted = {frosted} AlignedBackdrops = {aligned}";
+            $"Frosted = {frosted} AlignedBackdrops = {aligned}\nToolTiles = {tools}/{visible}";
     }
     internal static string ClassName(nint hwnd) {var s=new StringBuilder(128);GetClassName(hwnd,s,128);return s.ToString();}
     internal static nint DesktopHost(){

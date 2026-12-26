@@ -31,6 +31,9 @@ $sorting=$profile.DesktopSort -in @('name','size','modified')
 if($profile.HideGroupedIcons -and ($grouped -gt 0 -or ($sorting -and $expected -gt 0))){
     if($visible -ne $expected -or $data -notmatch 'FWF_NOICONS = True' -or !(Test-Path "$HOME\.QiGeDesktop\restore-icons.pending")){throw '虚拟分组未生效或未分组图标数量异常'}
 }else{Write-Warning '没有启用去重或没有桌面项目入格，本次未覆盖虚拟替换。'}
+foreach($group in [regex]::Matches($data,'Tool(Tiles|Icons) = (\d+)/(\d+)')){
+    if($group.Groups[2].Value -ne $group.Groups[3].Value){throw '存在未排除于 Alt+Tab 的图标或格子窗口'}
+}
 $groups=[regex]::Matches($data,'Icons = (\d+)/(\d+) SampleMenu = (-?\d+)')
 if(!$groups.Count){throw '未找到图标数据'}
 foreach($g in $groups){
