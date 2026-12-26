@@ -12,11 +12,13 @@ internal sealed class Program {
             if(Native.IsWindowVisible(hwnd))visible++;
         var text=new StringBuilder();
         text.AppendLine($"DesktopGrouped = {count} LooseVisible = {visible} Ungrouped = {icons.Length-count}");
+        var metrics=DesktopView.ReadMetrics();
+        text.AppendLine($"ShellSize = {metrics.Size} Dpi = {metrics.Dpi} Grid = {metrics.StepX}x{metrics.StepY} Snap = {metrics.Snap} AutoArrange = {metrics.Auto}");
         foreach(var group in desktop.Concat(grouped).Distinct(StringComparer.OrdinalIgnoreCase)
                 .GroupBy(p=>p.StartsWith("::")?"Shell":Files.Shortcut(p)?Path.GetExtension(p).ToLowerInvariant():"Other")){
             var paths=group.ToArray();
             int loaded=0;
-            foreach(var path in paths)if(Files.IconAsync(path).GetAwaiter().GetResult()!=null)loaded++;
+            foreach(var path in paths)if(Files.IconAsync(path,metrics.Pixels).GetAwaiter().GetResult()!=null)loaded++;
             int verbs;
             try{verbs=ShellMenu.Build(paths[0],0,default);}catch(COMException ex){verbs=ex.ErrorCode;}
             text.AppendLine($"{group.Key} Icons = {loaded}/{paths.Length} SampleMenu = {verbs}");
@@ -30,7 +32,7 @@ internal sealed class Program {
             if(args.Contains("--probe-readonly")) {
                 var icons=DesktopSnapshot.Read();
                 var missing=Files.Desktop(false).Except(icons.Select(i=>i.Path),StringComparer.OrdinalIgnoreCase).Count();
-                File.WriteAllText(args.Last(),"DesktopHost = "+(Native.DesktopHost()!=0)+"\nFWF_NOICONS = "+DesktopView.Hidden()+"\nTencent = "+Native.Tencent+"\nScreens = "+Forms.Screen.AllScreens.Length+"\nIconPixels = "+DesktopView.IconPixels()+"\nMenu = "+Native.HasMenu+"\nWallpaper = "+Native.Wallpaper+"\nShell = "+icons.Length+" Missing = "+missing+"\nCoordinates = "+string.Join(", ",icons.Take(6).Select(i=>$"({i.X},{i.Y})")));
+                File.WriteAllText(args.Last(),"DesktopHost = "+(Native.DesktopHost()!=0)+"\nFWF_NOICONS = "+DesktopView.Hidden()+"\nTencent = "+Native.Tencent+"\nScreens = "+Forms.Screen.AllScreens.Length+"\nIconPixels = "+DesktopView.ReadMetrics().Pixels+"\nMenu = "+Native.HasMenu+"\nWallpaper = "+Native.Wallpaper+"\nShell = "+icons.Length+" Missing = "+missing+"\nCoordinates = "+string.Join(", ",icons.Take(6).Select(i=>$"({i.X},{i.Y})")));
                 File.AppendAllText(args.Last(),Environment.NewLine+Native.TileStatus()+Environment.NewLine);
                 if(args.Contains("--icons"))File.AppendAllText(args.Last(),InspectIcons(icons));
                 return 0;
@@ -39,6 +41,7 @@ internal sealed class Program {
             RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
 #if QIGE_CHECKS
+            if(args.Contains("--check-backdrop"))return BackdropChecks.Start(app,args.Last());
             if(args.Contains("--verify"))return Checks.Start(app,args.Last());
 #endif
             app.DispatcherUnhandledException+=(_,e)=>{Store.Log(e.Exception);e.Handled=true;Warn("遇到异常，已保存诊断信息，将退出并恢复桌面。\n"+e.Exception.Message);app.Shutdown(2);};
@@ -151,7 +154,8 @@ internal sealed partial class Manager: IDisposable {
     readonly EventWaitHandle? wake,exit;
     readonly List<FileSystemWatcher> watchers=new();
     readonly DispatcherTimer poll,refresh,save,startupLimit,layerRetry;
-    internal int DesktopIconPixels {get;private set;}=48;
+    internal DesktopMetrics DesktopLayout {get;private set;}=DesktopMetrics.Default;
+    internal int DesktopIconPixels=>DesktopLayout.Pixels;
     HwndSource? channel;
     bool dirty,quitting;
     nint host;
@@ -171,7 +175,7 @@ internal sealed partial class Manager: IDisposable {
         if(!Preview){
             if(Config.RepairShortcutReferences())Changed();
             try{if(TileFiles.AdoptLegacy(Config))Changed();}catch(Exception ex){Store.Log(ex);Warn("旧版存储未能完整读取，原件仍保留在 "+TileFiles.LegacyRoot);}
-            DesktopIconPixels=DesktopView.IconPixels();
+            DesktopLayout=DesktopView.ReadMetrics();
             try{Native.RemoveLegacyMenu();}
             catch(Exception e){Store.Log(e);Warn("旧版桌面菜单清理失败。");}
         }
@@ -184,7 +188,7 @@ internal sealed partial class Manager: IDisposable {
         if(!Preview)Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=DisplayChange;
         if(!Preview&&!Paused&&Config.HideGroupedIcons){
             var roots=Files.Roots();
-            if(Config.Tiles.Any(t=>!t.Mapped&&t.Paths.Any(p=>TileFiles.AtDesktop(p,roots))))
+            if(Config.SortsDesktop||Config.Tiles.Any(t=>!t.Mapped&&t.Paths.Any(p=>TileFiles.AtDesktop(p,roots))))
                 startupLimit.Start();
         }
         Rebuild();poll.Start();
@@ -204,7 +208,7 @@ internal sealed partial class Manager: IDisposable {
     }
     void DisplayChange(object? sender,EventArgs e)=>Application.Current.Dispatcher.InvokeAsync(()=>{
         RestoreIcons();
-        DesktopIconPixels=DesktopView.IconPixels();
+        DesktopLayout=DesktopView.ReadMetrics();
         foreach(var w in Windows){w.Place();w.Refresh();}
         QueueSync();
     });
@@ -220,6 +224,7 @@ internal sealed partial class Manager: IDisposable {
     internal void LayoutMoved(){
         if(Preview||quitting)return;
         dirty=true;Flush();
+        RepackDesktop();
     }
     internal void SaveLayout(){
         if(Preview||quitting)return;
@@ -258,8 +263,8 @@ internal sealed partial class Manager: IDisposable {
             if(watchers.Any(w=>Profile.Eq(w.Path,path)))continue;
             if(!Directory.Exists(path))continue;
             try{
-                var w=new FileSystemWatcher(path){NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName|NotifyFilters.LastWrite};
-                w.Changed+=(s,e)=>{if(Files.Shortcut(e.FullPath))Notify(s,e);};
+                var w=new FileSystemWatcher(path){NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName|NotifyFilters.LastWrite|NotifyFilters.Size};
+                w.Changed+=(s,e)=>{if(Files.Shortcut(e.FullPath)||Config.DesktopSort is "modified" or "size")Notify(s,e);};
                 w.Created+=Notify;w.Deleted+=Notify;w.Renamed+=Notify;
                 w.Error+=(_,_)=>Application.Current?.Dispatcher.InvokeAsync(()=>{CancelWarmup();QueueSync();});
                 w.EnableRaisingEvents=true;watchers.Add(w);
@@ -273,6 +278,12 @@ internal sealed partial class Manager: IDisposable {
             if(quitting||Paused||!watchers.Contains((FileSystemWatcher)sender))return;
             var previous=(e as RenamedEventArgs)?.OldFullPath;
             bool desktop=TileFiles.AtDesktop(e.FullPath,Files.Roots());
+            if(e.ChangeType==WatcherChangeTypes.Changed&&!Files.Shortcut(e.FullPath)){
+                if(desktop&&Available&&Config.DesktopSort is "modified" or "size"){
+                    CancelWarmup();QueueSync();
+                }
+                return;
+            }
             bool relevant=false;
             foreach(var t in Config.Tiles){
                 if(t.Mapped?Profile.Eq(t.Folder,((FileSystemWatcher)sender).Path):
@@ -329,6 +340,7 @@ internal sealed partial class Manager: IDisposable {
                 if(!w.IsVisible){w.Show();w.Place();}
                 if(Native.IsIconic(w.Hwnd))Native.ShowWindow(w.Hwnd,4);
                 band.Add(w.Hwnd);
+                if(w.BackdropHwnd!=0)band.Add(w.BackdropHwnd);
             }
             if(!fallback)foreach(var icon in loose.Values){
                 if(!icon.IsVisible)icon.Show();
@@ -336,7 +348,7 @@ internal sealed partial class Manager: IDisposable {
                 band.Add(icon.Hwnd);
             }
             if(!Native.ArrangeDesktop(host,band,out var error)){
-                if(!fallback&&(loose.Count!=0||Complete||snapshot!=null&&Config.HideGroupedIcons&&GroupedPaths().Count>0))
+                if(!fallback&&(loose.Count!=0||Complete||snapshot!=null&&Config.HideGroupedIcons&&(Config.SortsDesktop||GroupedPaths().Count>0)))
                     HandleLayerFailure(error);
                 return false;
             }
@@ -390,6 +402,9 @@ internal sealed partial class Manager: IDisposable {
         next.RepairShortcutReferences();
         TileFiles.AdoptLegacy(next);
         next.HideGroupedIcons=Config.HideGroupedIcons;
+        if(next.DesktopSort!=Config.DesktopSort||next.DesktopSortDescending!=Config.DesktopSortDescending){
+            ClearDrops();CancelWarmup();
+        }
         Config=next;RegisterKey();Commit();
     }
     void Commit(){Changed();Rebuild();Settings?.Reload();}
@@ -440,7 +455,7 @@ internal sealed partial class Manager: IDisposable {
         int added=TileFiles.Link(Config,tile,paths,out error);
         if(added>0){
             if(Complete)foreach(var path in tile.Paths.Skip(tile.Paths.Count-added))Park(path);
-            ReferencesChanged(counts.Where(pair=>pair.tile.Paths.Count!=pair.count).Select(pair=>pair.tile),!Complete||tile.Paths.Count>500);
+            ReferencesChanged(counts.Where(pair=>pair.tile.Paths.Count!=pair.count).Select(pair=>pair.tile),!Complete||Config.SortsDesktop||DesktopLayout.Auto||tile.Paths.Count>500);
         }
         return added;
     }

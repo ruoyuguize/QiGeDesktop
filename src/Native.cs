@@ -35,7 +35,12 @@ internal static class Native {
     internal static nint Handle(Window w)=>new WindowInteropHelper(w).Handle;
     internal static string TileStatus(){
         if(!File.Exists(Store.Config))return "No saved layout";
-        var expected=Store.Read(Store.Config).Tiles;
+        var profile=Store.Read(Store.Config);
+        var expected=profile.Tiles;
+        var glass=new HashSet<nint>();
+        nint bg=0;
+        while((bg=FindWindowEx(0,bg,null,"栖格背景"))!=0&&glass.Add(bg)){}
+        int aligned=0,frosted=expected.Count(t=>profile.FrostedOf(t)&&profile.OpacityOf(t)>0);
         var found=new HashSet<nint>();int visible=0,placed=0;
         var positions=new List<string>();
         foreach(var tile in expected){
@@ -56,12 +61,20 @@ internal static class Native {
                             var area=Forms.Screen.FromHandle(w).WorkingArea;
                             var scale=GetDpiForWindow(w)/96d;
                             positions.Add($"({Math.Round((r.L-area.Left)/scale)},{Math.Round((r.T-area.Top)/scale)})");
+                            var below=GetWindow(w,2);
+                            if(profile.FrostedOf(tile)&&profile.OpacityOf(tile)>0&&glass.Contains(below)&&
+                                IsWindowVisible(below)&&GetWindowRect(below,out var backdrop)&&
+                                r.L==backdrop.L&&r.T==backdrop.T&&r.R==backdrop.R&&r.B==backdrop.B){
+                                GetWindowThreadProcessId(below,out var glassPid);
+                                if(glassPid==pid)aligned++;
+                            }
                         }
                 }
                 break;
             }
         }
-        return $"Tiles = {expected.Count} Visible = {visible} OnScreen = {placed}\nPositions = {string.Join(" ",positions)}";
+        return $"Tiles = {expected.Count} Visible = {visible} OnScreen = {placed}\nPositions = {string.Join(" ",positions)}\n"+
+            $"Frosted = {frosted} AlignedBackdrops = {aligned}";
     }
     internal static string ClassName(nint hwnd) {var s=new StringBuilder(128);GetClassName(hwnd,s,128);return s.ToString();}
     internal static nint DesktopHost(){
@@ -210,7 +223,8 @@ internal static class DesktopView {
         void ItemCount(uint flags,out int count);void Items();
         void Marked();void Focused();
         [PreserveSig] int GetItemPosition(nint pidl,out Native.Pt position);
-        void Spacing();void DefaultSpacing();void AutoArrange();void Select();void SelectPos();
+        [PreserveSig] int GetSpacing(out Native.Pt spacing);
+        void DefaultSpacing();void AutoArrange();void Select();void SelectPos();
         void SetGroup();void GetGroup();void SetProp();void GetProp();void Tile();void Extended();void SetText();
         void SetCurrentFolderFlags(uint mask,uint flags);
         void GetCurrentFolderFlags(out uint flags);
@@ -248,12 +262,19 @@ internal static class DesktopView {
             Marshal.ReleaseComObject(windows);
         }
     }
-    internal static int IconPixels(){
+    internal static DesktopMetrics Metrics(IFolderView2 view,uint flags){
+        view.GetViewModeAndIconSize(out _,out var size);
+        int dpi=(int)Native.GetDpiForWindow(Native.DesktopHost());
+        if(dpi<96||dpi>768)dpi=96;
+        if(size<16||size>256)size=48;
+        if(view.GetSpacing(out var spacing)!=0)spacing=default;
+        return DesktopMetrics.FromShell(size,dpi,spacing.X,spacing.Y,flags);
+    }
+    internal static DesktopMetrics ReadMetrics(){
         try {
-            int size=WithView(v=>{v.GetViewModeAndIconSize(out _,out var px);return px;});
-            if(size>=16&&size<=256)return size;
+            return WithView(v=>{v.GetCurrentFolderFlags(out var flags);return Metrics(v,flags);});
         }catch(COMException){}catch(InvalidOperationException){}catch(InvalidCastException){}
-        return 48;
+        return DesktopMetrics.Default;
     }
     internal static void HideAfterRecording(Action record)=>WithView(fv=>{
         fv.GetCurrentFolderFlags(out var flags);

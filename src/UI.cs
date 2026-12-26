@@ -160,11 +160,15 @@ internal static class UI {
               </RepeatButton>
             </Track.DecreaseRepeatButton>
             <Track.Thumb>
-              <Thumb Width="20" Height="20" Cursor="Hand">
+              <Thumb Width="20" Height="20" Cursor="Hand" Focusable="False" FocusVisualStyle="{x:Null}">
                 <Thumb.Template><ControlTemplate TargetType="Thumb">
                   <Grid><Ellipse x:Name="rim" Fill="White" Stroke="#B7CECE" StrokeThickness="1"/>
                     <Ellipse x:Name="core" Margin="4" Fill="#087B76"/></Grid>
                   <ControlTemplate.Triggers>
+                    <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType={x:Type Slider}}}" Value="True">
+                      <Setter TargetName="rim" Property="Stroke" Value="#087B76"/>
+                      <Setter TargetName="rim" Property="StrokeThickness" Value="2"/>
+                    </DataTrigger>
                     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="core" Property="Margin" Value="3"/></Trigger>
                     <Trigger Property="IsDragging" Value="True"><Setter TargetName="rim" Property="Stroke" Value="#087B76"/></Trigger>
                   </ControlTemplate.Triggers>
@@ -181,7 +185,7 @@ internal static class UI {
       </ControlTemplate>
     """);
     public static Slider RangeSlider(int from,int to,int initial)=>new(){
-        Template=RangeTemplate,Minimum=from,Maximum=to,Value=initial,TickFrequency=1,IsSnapToTickEnabled=true,
+        Template=RangeTemplate,FocusVisualStyle=null,Minimum=from,Maximum=to,Value=initial,TickFrequency=1,IsSnapToTickEnabled=true,
         SmallChange=1,LargeChange=5,VerticalAlignment=VerticalAlignment.Center,Height=24,IsMoveToPointEnabled=true
     };
     static readonly ControlTemplate SwitchTemplate=(ControlTemplate)XamlReader.Parse("""

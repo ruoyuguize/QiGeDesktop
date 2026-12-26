@@ -24,7 +24,7 @@ internal sealed partial class Settings : Window {
         var logo=new Image {Source=BitmapDecoder.Create(new Uri("pack://application:,,,/qige.ico"),BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames.OrderByDescending(f=>f.PixelWidth).First(),Width=40,Height=40};
         RenderOptions.SetBitmapScalingMode(logo,BitmapScalingMode.HighQuality);
         var side=new DockPanel{LastChildFill=true,Width=194,Margin=new Thickness(0)};
-        var brand=Row(logo,Stack(Txt("栖格桌面",18,Ink,true),Txt("设置中心    0.4.7",11.5,Muted)).Gap(left:12)).Gap(24,22,22);
+        var brand=Row(logo,Stack(Txt("栖格桌面",18,Ink,true),Txt("设置中心    0.4.10",11.5,Muted)).Gap(left:12)).Gap(24,22,22);
         DockPanel.SetDock(brand,Dock.Top);side.Children.Add(brand);
         var close=Btn("退出并还原桌面",m.Quit).Gap(bottom:20,left:15,right:15);
         close.HorizontalContentAlignment=HorizontalAlignment.Center;
@@ -131,12 +131,40 @@ internal sealed partial class Settings : Window {
         }
         if(C.Tiles.Count>0)Add(tiles,6);
         ActionRow("一键整理","按格子规则进行分类，先预览再应用。仅添加引用，不移动文件。",Btn("预览分类",m.Arrange));
-        ToggleRow("隐藏桌面上的重复图标",m.IconWarning??"已入格项目只在格子内显示。需要全部原生图标时，请关闭此项。",C.HideGroupedIcons,m.GroupIcons);
+        ToggleRow("隐藏桌面上的重复图标",m.IconWarning??"已入格项目只在格子内显示。关闭后恢复系统图标，暂停栖格的桌面自动排序。",C.HideGroupedIcons,m.GroupIcons);
+    }
+    void DesktopSortCard(){
+        var modes=new[]{"system","name","size","modified"};
+        int selected=Math.Max(0,Array.IndexOf(modes,C.DesktopSort));
+        var order=Choice(new[]{"升序","降序"},C.DesktopSortDescending?1:0,i=>{
+            bool descending=i==1;
+            if(C.SortsDesktop&&C.DesktopSortDescending!=descending)
+                m.SetDesktopSort(C.DesktopSort,descending);
+        });
+        order.Width=88;order.IsEnabled=selected!=0;
+        var mode=Choice(new[]{"跟随 Windows","名称","大小","修改时间"},selected,i=>{
+            bool descending=modes[i] is "size" or "modified";
+            m.SetDesktopSort(modes[i],descending);
+            order.IsEnabled=i!=0;
+            order.SelectedIndex=descending?1:0;
+        });
+        mode.Width=152;
+        const string title="桌面图标自动排序";
+        System.Windows.Automation.AutomationProperties.SetName(mode,title);
+        System.Windows.Automation.AutomationProperties.SetName(order,"桌面图标排序方向");
+        mode.ToolTip="选择“跟随 Windows”可恢复系统排列方式。";
+        var content=Stack(Docked(Info(title,"只排格外图标，此电脑排第一。"),Row(mode,order)));
+        if(!C.HideGroupedIcons){
+            var hint=Txt("开启“隐藏桌面上的重复图标”后，自动排序才会生效。",12,Muted);
+            content.Children.Add(Docked(hint.Gap(right:12),Btn("开启去重",()=>m.GroupIcons(true))).Gap(12));
+        }
+        Add(Card(content),9);
     }
     void Groups(){
         ToggleRow("拖动格子自动对齐","靠近其他格子的边缘、中心线或屏幕边缘时吸附。按住 Alt 可自由移动。",C.SnapTiles,on=>{C.SnapTiles=on;m.Changed();});
         Add(Actions(Btn("新建格子",()=>m.Create(false),true),Btn("映射文件夹",()=>m.Create(true)),Btn("分类预览",m.Arrange),Btn("撤销上次整理",m.Undo)));
         ((Button)((StackPanel)body.Children[1]).Children[3]).IsEnabled=File.Exists(Store.Last);
+        DesktopSortCard();
         ToggleRow("隐藏快捷方式小箭头","只影响格子内的图标。系统桌面和资源管理器保持原样。",C.ArrowsOff,on=>{C.ArrowsOff=on;Apply();});
         ToggleRow("新项目自动分类","仅对新出现的桌面文件应用分组规则。原路径保持不变。",C.SortNewDesktop,on=>{C.SortNewDesktop=on;C.AutoSort=on;m.Changed();});
         ActionRow("图标尺寸","默认跟随系统桌面，拖放时不修改文件内容。",Choice(new[]{"跟随桌面","小","中","大"},C.FollowDesktopSize?0:C.IconSize<30?1:C.IconSize>39?3:2,i=>{
@@ -266,7 +294,7 @@ internal sealed partial class Settings : Window {
         Paint();
     }
     void Interaction(){
-        ToggleRow("隐藏桌面上的重复图标","已分组的图标只在格子里显示，壁纸空白区仍可交互。",C.HideGroupedIcons,m.GroupIcons);
+        ToggleRow("隐藏桌面上的重复图标","已分组的图标只在格子里显示，壁纸空白区仍可交互。关闭后暂停栖格的桌面自动排序。",C.HideGroupedIcons,m.GroupIcons);
         if(m.IconWarning!=null)Add(Txt(m.IconWarning,12,"#9D5723"));
         int custom=C.Tiles.Count(t=>t.Auto.HasValue);
         ToggleRow("鼠标移出后自动收起",custom==0?"可在格子右键菜单中单独设置。":$"已有 {custom} 个格子单独设置，其余格子跟随此开关。",
@@ -360,6 +388,6 @@ internal sealed partial class Settings : Window {
         ActionRow("还原系统图标","关闭重复图标隐藏，保留文件分组。",Btn("恢复",()=>{m.GroupIcons(false);}));
         ActionRow("本地配置文件","布局与恢复信息仅保存在本机。",Btn("打开目录",()=>{Directory.CreateDirectory(Store.Dir);Native.Open(Store.Dir);}));
         if(Directory.Exists(TileFiles.LegacyRoot))ActionRow("旧版格子文件","0.2 版收纳的文件保留在原位置。",Btn("打开目录",()=>Native.Open(TileFiles.LegacyRoot)));
-        Add(Txt("栖格桌面 0.4.7    Windows x64",13,Muted));
+        Add(Txt("栖格桌面 0.4.10    Windows x64",13,Muted));
     }
 }

@@ -11,7 +11,8 @@ internal sealed class TileWindow : Window {
     internal nint Hwnd {get;private set;}
     readonly Border shell,surface;
     readonly Grid frame=new();
-    readonly Glass.TileBackdrop backdrop=new();
+    readonly CompositionGlass backdrop=new();
+    internal nint BackdropHwnd=>backdrop.Handle;
     readonly Border rim=new(){IsHitTestVisible=false,SnapsToDevicePixels=true};
     readonly Border dropEdge=new(){
         Visibility=Visibility.Collapsed,IsHitTestVisible=false,SnapsToDevicePixels=true,
@@ -154,8 +155,8 @@ internal sealed class TileWindow : Window {
         MouseEnter+=(_,_)=>Schedule();MouseLeave+=(_,_)=>Schedule();
         SourceInitialized+=(_,_)=>{Hwnd=Native.Handle(this);HwndSource.FromHwnd(Hwnd)?.AddHook(WndProc);UpdateBackdrop();};
         Closing+=(_,_)=>{if(CaptureLayout())Manager.Changed();};
-        Closed+=(_,_)=>{closed=true;pending.Stop();Hwnd=0;};
-        IsVisibleChanged+=(_,_)=>{if(!IsVisible){pending.Stop();DragHint(false);}else Schedule();};
+        Closed+=(_,_)=>{closed=true;pending.Stop();Hwnd=0;backdrop.Dispose();};
+        IsVisibleChanged+=(_,_)=>{UpdateBackdrop();if(!IsVisible){pending.Stop();DragHint(false);}else Schedule();};
         AllowDrop=!tile.Mapped;
         PreviewDragEnter+=(sender,e)=>{
             DragOverTile(sender,e);
@@ -208,7 +209,7 @@ internal sealed class TileWindow : Window {
         Sync();Schedule();
     }
     void UpdateBackdrop(){
-        backdrop.Update(Hwnd,!Staged&&Profile.FrostedOf(Tile)&&Profile.OpacityOf(Tile)>0,Profile.RadiusOf(Tile));
+        backdrop.Update(Hwnd,!closed&&!Staged&&IsVisible&&Profile.FrostedOf(Tile)&&Profile.OpacityOf(Tile)>0,Profile.RadiusOf(Tile));
     }
     void ClipCorners(){
         UpdateBackdrop();
@@ -231,14 +232,14 @@ internal sealed class TileWindow : Window {
         for(;n is Visual;n=VisualTreeHelper.GetParent(n))if(n is Button)return true;return false;
     }
     nint WndProc(nint h,int msg,nint wp,nint lp,ref bool handled) {
-        if(msg==0x005)UpdateBackdrop();
+        if(msg==0x0047||msg==0x0005)UpdateBackdrop(); // WM_WINDOWPOSCHANGED / WM_SIZE
         if(msg==0x21&&!editing){handled=true;return 3;} // MA_NOACTIVATE except during inline editing
         if(msg==0x1F){if(moving)Mouse.Capture(null);}
         // WM_DPICHANGED arrives before WPF has updated its transform. A move
         // between screens can leave the tile's logical size unchanged.
         if(msg==0x02E0)Dispatcher.BeginInvoke(()=>{
             if(closed)return;
-            Place();ClipCorners();
+            Place();Refresh();
         });
         return 0;
     }
@@ -338,7 +339,7 @@ internal sealed class TileWindow : Window {
         pending.Stop();
         Tile.Folded=folded;Height=folded?Bar:Tile.Height;
         SyncHeader();Place();
-        Manager.Changed();
+        Manager.Changed();Manager.RepackDesktop();
     }
     void ToggleLock(){
         Tile.Locked=!Tile.Locked;
@@ -398,16 +399,18 @@ internal sealed class TileWindow : Window {
         var text=Caption(name,12);text.TextWrapping=TextWrapping.NoWrap;text.TextTrimming=TextTrimming.CharacterEllipsis;text.TextAlignment=TextAlignment.Center;
         var entry=Box(Stack(icon,text.Gap(5)),"Transparent",7,5);
         icon.Children.Add(Glyph("\uE8A5",size-2,"#A7D8E2"));
-        var image=new Image{Width=size,Height=size,Stretch=Stretch.Uniform};
+        var image=new Image{Width=size,Height=size,Stretch=Stretch.Uniform,SnapsToDevicePixels=true};
         RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
         image.Loaded+=(_,_)=>{
             if(Profile.FollowDesktopSize){
                 var pixels=Manager.DesktopIconPixels;
                 size=pixels/VisualTreeHelper.GetDpi(this).DpiScaleX;
                 icon.Width=size+4;icon.Height=size+2;image.Width=image.Height=size;
-                entry.Width=Math.Max(74,size+30);
+                entry.Width=Math.Max(74,size+20);
             }
-            if(image.Source==null)Files.FillIcon(image,path,icon.Children[0]);
+            int sourcePixels=Profile.FollowDesktopSize?Manager.DesktopIconPixels:
+                (int)Math.Round(size*VisualTreeHelper.GetDpi(this).DpiScaleX);
+            if(image.Source==null)Files.FillIcon(image,path,icon.Children[0],sourcePixels);
         };
         icon.Children.Add(image);
         if(!Profile.ArrowsOff&&Files.Shortcut(path)){
@@ -415,7 +418,7 @@ internal sealed class TileWindow : Window {
             arrow.VerticalAlignment=VerticalAlignment.Bottom;arrow.HorizontalAlignment=HorizontalAlignment.Left;
             icon.Children.Add(arrow);
         }
-        entry.Width=Math.Max(74,size+30);entry.Margin=new(1,3,1,3);entry.ToolTip=path;
+        entry.Width=Math.Max(74,size+(Profile.FollowDesktopSize?20:30));entry.Margin=new(1,3,1,3);entry.ToolTip=path;
         entry.MouseEnter+=(_,_)=>entry.Background=B("#28FFFFFF");entry.MouseLeave+=(_,_)=>entry.Background=Brushes.Transparent;
         if(!Tile.Mapped)Manager.BindDrag(entry,image,Tile,path);
         else entry.MouseLeftButtonDown+=(_,e)=>{e.Handled=true;if(e.ClickCount==2)Native.Open(path);};

@@ -16,7 +16,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>栖格桌面</AssemblyName>
     <RootNamespace>QiGe</RootNamespace>
-    <Version>0.4.7</Version>
+    <Version>0.4.10</Version>
     <Description>栖格桌面</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>qige.ico</ApplicationIcon>

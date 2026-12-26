@@ -2,7 +2,7 @@
 
 [返回项目首页](../README.md) · [新电脑接手](HANDOFF.md) · [使用说明](USAGE.md) · [测试与验收](TESTING.md)
 
-本文对应 0.4.7 精简版。运行主程序会读取当前用户布局并注册快捷键。请直接在真实桌面验证，不再提供独立壁纸测试程序。
+本文对应 0.4.10 精简版。运行主程序会读取当前用户布局并注册快捷键。请直接在真实桌面验证，不再提供独立壁纸测试程序。
 
 ## 在 Windows 上构建
 
@@ -26,9 +26,9 @@ dotnet --list-runtimes
 | --- | --- |
 | `-CompileOnly` | 仅编译 Release，输出到 `src/bin/Release/`。不执行发布与打包。 |
 | 不加参数 | 发布精简版至 `.build/compact/栖格桌面/`。 |
-| `-Installer` | 生成 `dist/栖格桌面-0.4.7-安装程序-x64.exe` 和 SHA-256 校验文件。仅支持精简版。 |
-| `-Zip` | 在仓库根目录生成精简便携包 `栖格桌面-0.4.7-win-x64.zip` 并输出 SHA-256。 |
-| `-FullRuntime -Stage -Zip` | 仅在需要自带 .NET 10 运行库的便携版时使用。发布至 `.build/stage/栖格桌面/`，在仓库根目录生成 `栖格桌面-0.4.7-win-x64-dotnet10.zip`。 |
+| `-Installer` | 生成 `dist/栖格桌面-0.4.10-安装程序-x64.exe` 和 SHA-256 校验文件。仅支持精简版。 |
+| `-Zip` | 在仓库根目录生成精简便携包 `栖格桌面-0.4.10-win-x64.zip` 并输出 SHA-256。 |
+| `-FullRuntime -Stage -Zip` | 仅在需要自带 .NET 10 运行库的便携版时使用。发布至 `.build/stage/栖格桌面/`，在仓库根目录生成 `栖格桌面-0.4.10-win-x64-dotnet10.zip`。 |
 
 **发布前使用干净的暂存目录。** 脚本不会清除上次构建留下的文件。精简版应保留一个主程序、对应的 `.exe.config`、依赖 DLL、第三方声明和使用说明。安装包编译脚本会拒绝混有旧版 `runtime/` 或 .NET 10 主程序文件的目录。
 
@@ -40,7 +40,7 @@ dotnet --list-runtimes
 
 [构建脚本](../installer/compile.ps1)首次运行时下载 [Inno Setup 编译工具 6.7.3](https://www.nuget.org/packages/Tools.InnoSetup/6.7.3) 和[同版本简体中文翻译](https://github.com/jrsoftware/issrc/blob/is-6_7_3/Files/Languages/Unofficial/ChineseSimplified.isl)。两个文件按固定 SHA-256 校验，缓存在 `.build/` 中。安装过程不依赖网络。
 
-[安装脚本](../installer/QiGe.iss)采用当前用户安装，使用固定的 AppId `QiGeDesktop`。新安装时可选择安装目录和是否创建桌面快捷方式。开始菜单入口带 `--settings`。安装程序检测 .NET Framework 4.8 或更高版本。0.4.5 和 0.4.6 精简版可直接在原目录覆盖更新至 0.4.7，保留布局、分组和设置。已安装 0.4.1 完整版的用户需先卸载旧版，再安装精简版，避免混用两种运行库。
+[安装脚本](../installer/QiGe.iss)采用当前用户安装，使用固定的 AppId `QiGeDesktop`。新安装时可选择安装目录和是否创建桌面快捷方式。开始菜单入口带 `--settings`。安装程序检测 .NET Framework 4.8 或更高版本。0.4.5 至 0.4.9 精简版可直接在原目录覆盖更新至 0.4.10，保留布局、分组和设置。已安装 0.4.1 完整版的用户需先卸载旧版，再安装精简版，避免混用两种运行库。
 
 确认安装或卸载时，通过退出事件请求正在运行的实例保存布局并恢复桌面。安装只迁移原先启用的栖格启动项。卸载前即使主实例已退出，也要检查 `restore-icons.pending`。标记仍在时中止卸载，保留恢复所需的程序和数据。详见[调试与恢复](#调试与恢复)。
 
@@ -59,11 +59,25 @@ dotnet --list-runtimes
 | 读取资源管理器、图标去重与恢复 | [Native.cs](../src/Native.cs)、[DesktopSnapshot.cs](../src/DesktopSnapshot.cs) 和 [VirtualDesktop.cs](../src/VirtualDesktop.cs) |
 | 设置界面和通用控件 | [Settings.cs](../src/Settings.cs) 和 [UI.cs](../src/UI.cs) |
 | 原生文件菜单和快捷方式图标 | [ShellMenu.cs](../src/ShellMenu.cs) 和 [ShortcutIcons.cs](../src/ShortcutIcons.cs) |
-| 设置中心背景和实机检查 | [Glass.cs](../src/Glass.cs) 和 [verify.ps1](../tests/verify.ps1) |
+| 设置中心背景和实机检查 | [Glass.cs](../src/Glass.cs)、[CompositionGlass.cs](../src/CompositionGlass.cs) 和 [verify.ps1](../tests/verify.ps1) |
+
+### 未分组桌面图标的排序
+
+“设置中心 → 格子与图标 → 桌面图标自动排序”将排序方式和方向保存到 `Profile.DesktopSort` 和 `DesktopSortDescending`。旧布局默认使用 `system`，跟随 Windows。其余选项为 `name`、`size`、`modified`。桌面排序独立于新项目分类规则和格内的 `Tile.Sort`，不改动格子的路径列表。
+
+[DesktopOrder.cs](../src/DesktopOrder.cs) 在读取快照的 STA 线程上合并个人和公共桌面项目，用 Windows 的 `StrCmpLogicalW` 比较 Shell 显示名称，按桌面文件本身的字节数和 UTC 修改时间排序。跨目录直接比较 PIDL 可能先按父目录分组。快捷方式不解析目标。以系统标识 `::{20D04FE0-3AEA-1069-A2D8-08002B30309D}` 识别“此电脑”，避免改名或语言变化影响判断。
+
+`DesktopGrid.Pack` 只给未入格的图标分配位置。“此电脑”若在其中，升序和降序都放在首位。从主屏开始，按列从上到下填充网格，避开可见格子。桌面项目移入或移出格子后重新补位，不写入资源管理器的排列设置或原始坐标。
+
+### 桌面图标的网格和尺寸
+
+[DesktopGrid.cs](../src/DesktopGrid.cs) 根据资源管理器视图的 GetSpacing、排列标志和各屏桌面项目坐标还原网格。已经入格的图标仅作为网格原点样本，未分组项目和可见窗格占据落点。拖动只更新本次接管的虚拟位置，不写入资源管理器。选择“跟随 Windows”时，按“将图标与网格对齐”吸附空位，按“自动排列图标”逐列补位。两个选项均关闭时保留自由拖动。
+
+图标的系统尺寸按桌面 DPI 换算成实际像素。GetSpacing 和 GetItemPosition 已是物理坐标。移动到目标显示器后，再按图标窗口的 DPI 换算 WPF 尺寸。格内“跟随桌面”与未分组图标使用相同的目标像素，解码和缓存也按像素大小分开。
 
 ### 启动时的图标去重
 
-启动时，若已开启去重且普通格子中有桌面项目，先准备格子，暂缓显示。读取桌面快照、核对已入格项目并准备未分组图标窗口后，确认保护进程就绪，再由 `IconLease` 接管系统图标并显示格子。关闭去重、没有桌面项目入格时直接显示格子。准备过程有等待上限，超时后显示格子并保留系统图标。
+开启“隐藏桌面上的重复图标”时，有桌面项目入格或启用了桌面自动排序，启动阶段就要准备接管。读取桌面快照、核对已入格项目并准备未分组图标窗口后，确认保护进程就绪，再由 `IconLease` 接管系统图标并显示格子。关闭去重，或使用“跟随 Windows”且没有桌面项目入格时，直接显示格子并保留原生图标。隐藏格子、暂停、关闭去重或退出均要恢复原生图标。
 
 格子在准备时透明且禁用输入，最迟在启动等待计时器触发时显示，默认等待 2.5 秒。此时若还没完成接管，保留原生图标，后台继续尝试。用户原本已隐藏图标时，沿用用户设置。
 
@@ -75,7 +89,7 @@ dotnet --list-runtimes
 
 1. 外部拖放由 `TileWindow` 调用 `Manager.DropItems`。`TileFiles.Effect` 优先选择 Link，来源只支持 Copy 时也可读取路径。**不要返回 Move**，否则来源可能删除原件。映射目录只读。
 2. `LinkItems` 通过 `TileFiles.Link` 检查路径和容量，再由 `Profile.Assign` 去重并更新格子。跨格拖动沿用同一个引用。拖回桌面时 `RemoveRef` 解除分组并记录自动分类排除项。
-3. 启用图标去重后，`Manager` 在独立 STA 线程取回桌面快照。启动时若没有桌面项目入格，继续显示系统图标。需要替换时，`PrepareDesktop` 先排除已入格项目，在 WPF 线程分批准备剩余图标窗口，再切换原生图标。后续拖入时，`Park` 只隐藏新入格的图标，`ReferencesChanged` 合并受影响格子的更新。
+3. 启用图标去重后，`Manager` 在独立 STA 线程取回桌面快照。需要替换时，`PrepareDesktop` 先排除已入格项目，在 WPF 线程分批准备剩余图标窗口，再切换原生图标。后续拖入时，`Park` 只隐藏新入格的图标，`ReferencesChanged` 合并受影响格子的更新。
 
 ### 设置中心与延时
 
@@ -89,7 +103,7 @@ dotnet --list-runtimes
 
 - `Manager.BindDrag` 超过拖动阈值后创建一个 [DragPreview](../src/DragPreview.cs)，只展示当前图标。指针坐标和放置命中使用屏幕物理像素，预览窗口不激活、不接收鼠标。在丢失捕获时同时撤销源图标淡化、预览和目标高亮。
 - 外部拖入通过 `ExternalDrag` 判断 Link 或 Copy，与内部拖动共用 `DragHint`。亮边覆盖在内容上，不改变布局。只读映射不接收放置。
-- 毛玻璃使用全局布尔值和单格可空覆盖值。设置中心预览仅模糊背景图层。桌面窗格使用系统合成效果，模糊区域应随格子大小、圆角半径和显示缩放贴合边缘。系统不支持时回退到着色背景。关闭开关或完全透明时清除效果和裁剪区域。
+- 毛玻璃使用全局布尔值和单格可空覆盖值。设置中心预览仅模糊背景图层。每个开启毛玻璃的桌面窗格下方有一个同尺寸、不可激活且鼠标穿透的背景窗口。用 Windows.UI.Composition 的 HostBackdropBrush 模糊背景，用 RectangleClip 按实际物理尺寸和 DPI 裁剪模糊层，收起时半径至多为当前高度的一半。窗格和背景在桌面排序中相邻。系统不支持时回退到着色背景。关闭开关或完全透明时清除效果和裁剪区域。
 
 ### 窗口和图像占用
 

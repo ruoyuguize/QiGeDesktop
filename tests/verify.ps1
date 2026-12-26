@@ -27,7 +27,8 @@ $grouped=[int]$Matches[1]
 $visible=[int]$Matches[2]
 $expected=[int]$Matches[3]
 $profile=Get-Content -LiteralPath "$HOME\.QiGeDesktop\layout.json" -Raw | ConvertFrom-Json
-if($profile.HideGroupedIcons -and $grouped -gt 0){
+$sorting=$profile.DesktopSort -in @('name','size','modified')
+if($profile.HideGroupedIcons -and ($grouped -gt 0 -or ($sorting -and $expected -gt 0))){
     if($visible -ne $expected -or $data -notmatch 'FWF_NOICONS = True' -or !(Test-Path "$HOME\.QiGeDesktop\restore-icons.pending")){throw '虚拟分组未生效或未分组图标数量异常'}
 }else{Write-Warning '没有启用去重或没有桌面项目入格，本次未覆盖虚拟替换。'}
 $groups=[regex]::Matches($data,'Icons = (\d+)/(\d+) SampleMenu = (-?\d+)')

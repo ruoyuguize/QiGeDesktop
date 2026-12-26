@@ -9,6 +9,7 @@ internal sealed partial class Manager {
     internal bool RestoreIcons(){
         CancelWarmup();
         if(!lease.Release())return false;
+        ClearDrops();
         foreach(var icon in parked.Values)icon.Close();
         parked.Clear();
         foreach(var icon in loose.Values)icon.Close();
@@ -19,6 +20,19 @@ internal sealed partial class Manager {
         if(!enable)FinishStartup();
         fallback=false;IconWarning=null;failures=0;waitingForExplorer=false;Config.HideGroupedIcons=enable;
         Changed();SyncVirtual();Settings?.Reload();
+    }
+    internal void SetDesktopSort(string mode,bool descending){
+        mode=DesktopOrder.Normalize(mode);
+        descending&=mode!="system";
+        if(Config.DesktopSort==mode&&Config.DesktopSortDescending==descending)return;
+        Config.DesktopSort=mode;
+        Config.DesktopSortDescending=descending;
+        Changed();
+        // A slow enumeration for the previous column must never win the race.
+        ClearDrops();CancelWarmup();BeginWarmup();
+    }
+    internal void RepackDesktop(){
+        if(Complete&&Config.SortsDesktop&&!draggingItem)SyncVirtual();
     }
     long retryAfter;
     int failures;
@@ -33,8 +47,28 @@ internal sealed partial class Manager {
         IconWarning=restored?"暂时保留系统图标，稍后自动重试。"+error.Message:"请在桌面右键的“查看”中恢复图标。";
         Settings?.RefreshCounts();
     }
+    void ApplyMetrics(DesktopMetrics layout){
+        if(layout==DesktopLayout)return;
+        int oldSize=DesktopIconPixels;
+        DesktopLayout=layout;
+        ClearDrops();
+        if(oldSize!=DesktopIconPixels&&Config.FollowDesktopSize)
+            foreach(var w in Windows)w.Refresh();
+    }
+    bool ReadDesktopState(){
+        var state=DesktopView.WithView(view=>{
+            view.GetCurrentFolderFlags(out var flags);
+            return (hidden:(flags&0x1000)!=0,layout:DesktopView.Metrics(view,flags));
+        });
+        ApplyMetrics(state.layout);
+        return state.hidden;
+    }
     void CheckIcons(){
-        if(draggingItem||(Preview&&!testingDesktop)||Hidden||Conflict||host==0||!Config.HideGroupedIcons)return;
+        if(draggingItem||(Preview&&!testingDesktop)||Hidden||Conflict||host==0)return;
+        if(!Config.HideGroupedIcons){
+            if(Config.FollowDesktopSize&&pollCount%4==0)ApplyMetrics(DesktopView.ReadMetrics());
+            return;
+        }
         if(fallback){
             if(Platform.GetTickCount64()<retryAfter)return;
             if(!RestoreIcons()){retryAfter=Platform.GetTickCount64()+30000;return;}
@@ -45,16 +79,20 @@ internal sealed partial class Manager {
         if(!lease.Owned){
             // The user may have hidden icons before launch, then enabled them later.
             if(waitingForExplorer&&!preparing&&pollCount%4==0)BeginWarmup();
+            else if(!preparing&&pollCount%4==0&&DesktopView.ReadMetrics()!=DesktopLayout)BeginWarmup();
             return;
         }
         try{
             if(!lease.GuardReady)throw new InvalidOperationException("图标保护进程已退出。");
-            if(DesktopView.Hidden())return;
+            var old=DesktopLayout;
+            bool hidden=pollCount%2==0&&!preparing?ReadDesktopState():DesktopView.Hidden();
+            if(hidden){
+                if(old!=DesktopLayout){CancelWarmup();BeginWarmup();}
+                return;
+            }
             // Explorer's “Show desktop icons” clears FWF_NOICONS. Drop the old
             // lease, re-enumerate and acquire again only if groups still need it.
             if(!RestoreIcons())throw new InvalidOperationException("无法释放旧的图标保护标记。");
-            DesktopIconPixels=DesktopView.IconPixels();
-            foreach(var w in Windows)w.Refresh();
             BeginWarmup();
         }catch(Exception e){BackToNative(e);}
     }
@@ -78,7 +116,7 @@ internal sealed partial class Manager {
         if(!Preview||File.Exists(Store.Recovery)||DesktopView.Hidden()||Native.Tencent)
             throw new InvalidOperationException("桌面不适合执行临时验证。");
         host=Native.DesktopHost();
-        DesktopIconPixels=DesktopView.IconPixels();
+        DesktopLayout=DesktopView.ReadMetrics();
         var snapshot=DesktopSnapshot.Read();
         var selected=snapshot.First(g=>Files.Shortcut(g.Path));
         File.WriteAllText(log,$"图标数 {snapshot.Length}，图标大小 {DesktopIconPixels}，Wallpaper Engine {Native.Wallpaper}\n");
@@ -120,7 +158,7 @@ internal sealed partial class Manager {
             if(!w.ShowingHint)throw new InvalidOperationException("内部拖动未点亮格子。");
             w.DragHint(false);w.Fold(true);
             Report("真实快捷方式数据检查通过，支持引用时展开并高亮，离开及仅移动时清除。");
-            var image=new Image{Source=await Files.IconAsync(selected.Path)};
+            var image=new Image{Source=await Files.IconAsync(selected.Path,DesktopIconPixels)};
             var start=new Native.Pt(tileBounds.L+20,tileBounds.T+18);
             var preview=new DragPreview(selected.Path,image,start);
             try{
@@ -152,6 +190,8 @@ internal sealed partial class Manager {
             foreach(var icon in loose.Values){
                 Native.GetWindowRect(icon.Hwnd,out var rect);
                 rects.Add(rect);
+                if(Math.Abs(icon.RenderedPixels-DesktopIconPixels)>1)
+                    throw new InvalidOperationException($"图标渲染尺寸异常 {icon.RenderedPixels:F1}，预期 {DesktopIconPixels}");
                 if(rect.W>DesktopIconPixels+180||rect.H>DesktopIconPixels+180)throw new InvalidOperationException("图标窗口范围异常");
                 var center=new Native.Pt(rect.L+rect.W/2,rect.T+DesktopIconPixels/2);
                 var target=Native.WindowFromPoint(center);
@@ -159,6 +199,7 @@ internal sealed partial class Manager {
                 if(own.Contains(target)||IsDesktopPoint(center))total++;
             }
             Report(total==0?"没有露出的桌面图标可测命中。":$"未被其他应用遮挡的图标命中 {hit}/{total}");
+            Report($"已核验 {loose.Count} 个未分组图标，渲染宽度 {DesktopIconPixels} px，系统 {DesktopLayout.Size}，DPI {DesktopLayout.Dpi}，网格 {DesktopLayout.StepX} × {DesktopLayout.StepY}。");
             int covered=geometric.Count(p=>rects.Any(r=>r.Contains(p)));
             Report($"双屏幕图标外及格子外坐标 {geometric.Count}，落入独立图标窗口矩形 {covered}");
             int through=samples.Count(s=>IsDesktopPoint(s.p));
@@ -185,14 +226,39 @@ internal sealed partial class Manager {
             // The queued removal must survive the pause in synchronization.
             HandleLayerFailure(1400);
             if(!Complete||!layerRetry.IsEnabled)throw new InvalidOperationException("未能安排层级重试");
-            RemovePath(tile,next.Path);await Dispatcher.Yield(DispatcherPriority.Loaded);
+            DropOnDesktop(tile,next.Path,new Native.Pt(next.X+DesktopIconPixels/2+3,next.Y+DesktopIconPixels/2+5));
+            await Dispatcher.Yield(DispatcherPriority.Loaded);
             for(int i=0;i<50&&layerRetry.IsEnabled;i++)await Task.Delay(20);
             if(!Complete||layerRetry.IsEnabled||!loose.TryGetValue(next.Path,out var returned)||
                 returned.Hwnd!=saved||!Native.IsWindowVisible(saved)||IconCreations!=count||SnapshotReads!=reads)
                 throw new InvalidOperationException("层级重试后未能复用移出图标");
             Report("重试期间移出格子的图标已重新可见，复用原窗口，无额外枚举。");
+            if(DesktopLayout.Snap&&!DesktopLayout.Auto){
+                int half=DesktopIconPixels/2;
+                var anchor=returned.Placed??throw new InvalidOperationException("移出后无坐标");
+                var cursor=new Native.Pt(anchor.X+half+5,anchor.Y+half+3);
+                DropOnDesktop(null,next.Path,cursor);
+                var first=returned.Placed??throw new InvalidOperationException("拖动后无坐标");
+                if(first.X!=anchor.X||first.Y!=anchor.Y)throw new InvalidOperationException("小幅拖动未吸附原位置");
+                foreach(var display in Forms.Screen.AllScreens){
+                    var area=display.WorkingArea;
+                    cursor=new Native.Pt(area.Left+area.Width/2+7,area.Top+area.Height/2+11);
+                    DropOnDesktop(null,next.Path,cursor);
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    var drop=returned.Placed!;
+                    Native.GetWindowRect(saved,out var actual);
+                    if(!area.Contains(drop.X,drop.Y)||Math.Abs(actual.L+actual.W/2-drop.X-half)>1||
+                       Math.Abs(actual.T-drop.Y)>1||Math.Abs(returned.RenderedPixels-DesktopIconPixels)>1)
+                        throw new InvalidOperationException("跨屏落点或图标大小错误");
+                    DropOnDesktop(null,next.Path,new Native.Pt(drop.X+half-4,drop.Y+half+2));
+                    if(returned.Placed!=drop)throw new InvalidOperationException("跨屏吸附不稳定");
+                }
+                Report($"临时图标依次移至 {Forms.Screen.AllScreens.Length} 个屏幕，落点吸附且物理尺寸保持一致。");
+            }
+            var stored=returned.Placed;
             CancelWarmup();BeginWarmup();await warmTask.WaitAsync(TimeSpan.FromSeconds(8));
             if(!Complete||loose.Count!=snapshot.Length-1)throw new InvalidOperationException(IconWarning??"图标状态刷新失败");
+            if(returned.Placed!=stored)throw new InvalidOperationException("重新枚举后丢失图标位置");
             Report("原生图标隐藏期间重新枚举与刷新正常。");
             // Exercise the real Explorer flag used by View > Show desktop icons.
             if(DesktopView.Hidden(false))throw new InvalidOperationException("无法显示原生图标。");
@@ -201,6 +267,7 @@ internal sealed partial class Manager {
             if(!Complete||!DesktopView.Hidden()||loose.ContainsKey(selected.Path)||loose.Count!=snapshot.Length-1)
                 throw new InvalidOperationException(IconWarning??"系统重新显示图标后未恢复去重。");
             Report("重新显示原生图标后自动恢复去重，已入格快捷方式未重复出现。");
+            await CheckDesktopSort(tile,selected.Path,Report);
             tile.Locked=true;
             var title=tile.Title;
             w.BeginEdit();Rename(tile,"锁定后改名");
@@ -217,6 +284,63 @@ internal sealed partial class Manager {
             if(same!=snapshot.Length||DesktopView.Hidden()||File.Exists(Store.Recovery))throw new InvalidOperationException("原桌面未完全还原");
         }
         Report(samples.Count>0?"PASS":"PASS 分组与恢复，桌面被遮挡时只验证窗口范围");
+    }
+    // Check the actual visible windows, not just the array returned by Sort.
+    // The temporary manager never persists the selected mode or its groups.
+    async Task CheckDesktopSort(Tile tile,string selected,Action<string> report){
+        var screens=Forms.Screen.AllScreens.OrderByDescending(s=>s.Primary).ThenBy(s=>s.Bounds.Left)
+            .ThenBy(s=>s.Bounds.Top).ToArray();
+        string[] VisualOrder(){
+            if(!Complete||snapshot==null)throw new InvalidOperationException(IconWarning??"排序接管失败");
+            var result=loose.Select(p=>{
+                if(!Native.GetWindowRect(p.Value.Hwnd,out var r)||!Native.IsWindowVisible(p.Value.Hwnd))
+                    throw new InvalidOperationException("排序后的图标不可见");
+                return (path:p.Key,screen:Array.FindIndex(screens,s=>s.Bounds.Contains(r.L+r.W/2,r.T+r.H/2)),r.L,r.T);
+            }).OrderBy(i=>i.screen).ThenBy(i=>i.L).ThenBy(i=>i.T).Select(i=>i.path).ToArray();
+            if(!result.SequenceEqual(Remainder(snapshot,GroupedPaths()).Select(g=>g.Path),StringComparer.OrdinalIgnoreCase))
+                throw new InvalidOperationException("屏幕实际排列与排序结果不符");
+            if(loose.ContainsKey(DesktopOrder.Computer)&&!Profile.Eq(result[0],DesktopOrder.Computer))
+                throw new InvalidOperationException("此电脑未排在第一位");
+            return result;
+        }
+        foreach(string mode in new[]{"name","size","modified"}){
+            foreach(bool descending in new[]{false,true}){
+                SetDesktopSort(mode,descending);
+                await warmTask.WaitAsync(TimeSpan.FromSeconds(10));
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var paths=VisualOrder();
+                if(paths.Contains(selected)||tile.Paths.Count!=1||tile.Paths[0]!=selected)
+                    throw new InvalidOperationException("桌面排序改变了格内项目");
+                if(mode=="name")continue;
+                var values=paths.Where(File.Exists).Select(p=>mode=="size"?new FileInfo(p).Length:File.GetLastWriteTimeUtc(p).Ticks).ToArray();
+                if(!values.SequenceEqual(descending?values.OrderByDescending(x=>x):values.OrderBy(x=>x)))
+                    throw new InvalidOperationException("桌面文件实际属性顺序不符 "+mode);
+            }
+            report($"桌面排序 {mode} 升降序核对通过，{loose.Count} 个图标，格内项目不变。");
+        }
+        if(loose.ContainsKey(DesktopOrder.Computer)){
+            var first=loose[DesktopOrder.Computer].Placed!;
+            Config.Assign(tile,DesktopOrder.Computer);SyncVirtual();
+            var order=VisualOrder();
+            var filled=loose[order[0]].Placed!;
+            if(loose.ContainsKey(DesktopOrder.Computer)||filled.X!=first.X||filled.Y!=first.Y)
+                throw new InvalidOperationException("此电脑入格后没有补位");
+            Config.RemoveRef(tile,DesktopOrder.Computer);SyncVirtual();VisualOrder();
+            report("此电脑固定首位，入格后不重复且其余图标补位，移出后恢复首位。");
+        }
+        Config.RemoveRef(tile,selected);SyncVirtual();VisualOrder();
+        SetDesktopSort("system",false);
+        await warmTask.WaitAsync(TimeSpan.FromSeconds(10));
+        if(Complete||DesktopView.Hidden()||loose.Count!=0)throw new InvalidOperationException("关闭排序后未恢复原生图标");
+        report("格子清空后仍按设置排序，切回系统排列恢复原生图标。");
+        SetDesktopSort("name",false);
+        await warmTask.WaitAsync(TimeSpan.FromSeconds(10));await handover;
+        VisualOrder();
+        Config.Assign(tile,selected);SyncVirtual();VisualOrder();
+        SetDesktopSort("system",false);
+        await warmTask.WaitAsync(TimeSpan.FromSeconds(10));
+        if(!Complete||loose.ContainsKey(selected))throw new InvalidOperationException("关闭排序后丢失去重");
+        report("空格子开启排序正常，已有分组时关闭排序仍然去重。");
     }
     // Short-lived reuse for a drop immediately followed by a drag back out.
     // Never keep a second window for every file already in the user's tiles.
@@ -239,7 +363,7 @@ internal sealed partial class Manager {
         generation++;transition++;preparing=false;snapshot=null;
         layerRetry.Stop();layerAttempts=0;
     }
-    static Task<DesktopGlyph[]> ReadDesktopAsync(){
+    static Task<DesktopGlyph[]> ReadDesktopAsync(string mode,bool descending){
         var ready=new TaskCompletionSource<DesktopGlyph[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         var sta=new Thread(()=>{
             try{
@@ -247,7 +371,7 @@ internal sealed partial class Manager {
                 if(list.Length>400)throw new InvalidOperationException("桌面项目过多，已保留系统图标。");
                 if(Files.Desktop(false).Except(list.Select(g=>g.Path),StringComparer.OrdinalIgnoreCase).Any())
                     throw new InvalidOperationException("桌面项目尚未完整载入。");
-                ready.TrySetResult(list);
+                ready.TrySetResult(DesktopOrder.Sort(list,mode,descending));
             }catch(Exception e){ready.TrySetException(e);}
         }){IsBackground=true,Name="栖格桌面图标读取"};
         sta.SetApartmentState(ApartmentState.STA);sta.Start();
@@ -270,14 +394,14 @@ internal sealed partial class Manager {
     async Task PrepareDesktop(int id,bool incomingDrop){
         preparing=true;
         try{
-            waitingForExplorer=!Complete&&DesktopView.Hidden();
+            waitingForExplorer=!Complete&&ReadDesktopState();
             if(waitingForExplorer){FinishStartup();return;}
             // Start the guard in parallel with the first desktop read.
             if(Starting)lease.Prepare();
             SnapshotReads++;
             DesktopGlyph[] glyphs;
             for(int attempt=0;;attempt++){
-                try{glyphs=await ReadDesktopAsync();break;}
+                try{glyphs=await ReadDesktopAsync(Config.DesktopSort,Config.DesktopSortDescending);break;}
                 catch(InvalidOperationException) when(attempt<3){
                     await Task.Delay(200<<attempt);
                     if(id!=generation||!Available)return;
@@ -287,9 +411,8 @@ internal sealed partial class Manager {
             if(glyphs.Length==0){RestoreIcons();Reconciled();return;}
             foreach(var g in glyphs)if(g.Path.StartsWith("::"))Files.ShellNames[g.Path]=g.Name;
             var visible=Remainder(glyphs,GroupedPaths());
-            // With no desktop files in tiles, leave Explorer in charge. A drag entering
-            // a tile requests a fresh snapshot before the first drop.
-            if(!Complete&&!incomingDrop&&visible.Length==glyphs.Length){
+            // An explicit sort also applies when the last item leaves its tile.
+            if(!Config.SortsDesktop&&!Complete&&!incomingDrop&&visible.Length==glyphs.Length){
                 snapshot=glyphs;lastSample=Platform.GetTickCount64();
                 preparing=false;
                 Reconciled();if(loose.Count!=0)SyncVirtual();
@@ -297,7 +420,7 @@ internal sealed partial class Manager {
             }
             if(!Complete)lease.Prepare();
             var all=Task.WhenAll(visible.Where(g=>!loose.ContainsKey(g.Path)&&!parked.ContainsKey(g.Path))
-                .Select(g=>Files.IconAsync(g.Path)));
+                .Select(g=>Files.IconAsync(g.Path,DesktopIconPixels)));
             // Do not hold up unrelated icons indefinitely for a slow shell extension.
             await Task.WhenAny(all,Task.Delay(1600));
             if(id!=generation||!Available)return;
@@ -342,12 +465,14 @@ internal sealed partial class Manager {
             if(snapshot==null){BeginWarmup();return;}
             var grouped=GroupedPaths();
             var keep=Remainder(snapshot,grouped);
-            if(keep.Length==snapshot.Length){
+            if(!Config.SortsDesktop&&keep.Length==snapshot.Length){
                 transition++;
                 if(!lease.Release())throw new IOException("系统图标还原失败。");
+                ClearDrops();
                 foreach(var key in loose.Keys.ToArray())Park(key);
-                Reconciled();return;
+                Reconciled();Settings?.RefreshStatus();return;
             }
+            keep=ArrangeIcons(snapshot,keep);
             var names=keep.Select(g=>g.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach(var key in loose.Keys.Where(k=>!names.Contains(k)).ToArray()){
                 if(grouped.Contains(key))Park(key);
@@ -478,7 +603,7 @@ internal sealed partial class Manager {
             }else preview?.Follow(p);
             var next=At(p);
             if(next!=hover){hover?.DragHint(false);hover=next;hover?.DragHint(true);}
-            item.Cursor=next!=null||IsDesktopPoint(p)?Cursors.Hand:Cursors.No;
+            item.Cursor=next!=null||IsIconDropPoint(p)?Cursors.Hand:Cursors.No;
         };
         item.LostMouseCapture+=(_,_)=>Reset();
         item.Unloaded+=(_,_)=>{if(item.IsMouseCaptured)item.ReleaseMouseCapture();else if(press!=null)Reset();};
@@ -493,11 +618,12 @@ internal sealed partial class Manager {
                 if(target.Tile==from)return;
                 LinkItems(target.Tile,new[]{path},out var error);
                 if(error.Length>0)Warn(error);
-            }else if(IsDesktopPoint(p)){
-                if(from!=null)RemovePath(from,path);
-                else if(loose.TryGetValue(path,out var icon))icon.MoveNear(p);
-            }
+            }else if(IsIconDropPoint(p))DropOnDesktop(from,path,p);
         };
+    }
+    bool IsIconDropPoint(Native.Pt p){
+        var hit=Native.WindowFromPoint(p);
+        return loose.Values.Any(i=>i.Hwnd==hit)||IsDesktopPoint(p);
     }
     bool IsDesktopPoint(Native.Pt p){
         var hwnd=Native.WindowFromPoint(p);
@@ -518,24 +644,32 @@ internal sealed partial class Manager {
 // space between these windows belong to the desktop, even on a second screen.
 internal sealed class LooseIcon:Window {
     internal nint Hwnd {get;private set;}
-    readonly Image image=new(){Stretch=Stretch.Uniform};
+    readonly Image image=new(){Stretch=Stretch.Uniform,SnapsToDevicePixels=true};
+    readonly Grid grid=new();
+    readonly Manager owner;
     readonly TextBlock symbol;
+    readonly TextBlock name;
     readonly string path;
-    internal void ReloadIcon()=>Files.FillIcon(image,path,symbol);
-    readonly int px;
+    internal void ReloadIcon()=>Files.FillIcon(image,path,symbol,owner.DesktopIconPixels);
+    DesktopMetrics layout;
     DesktopGlyph? last;
+    uint dpi;
+    internal double RenderedPixels=>image.ActualWidth*VisualTreeHelper.GetDpi(image).DpiScaleX;
+    internal DesktopGlyph? Placed=>last;
     internal LooseIcon(Manager manager,DesktopGlyph glyph){
         Title="栖格桌面图标";ShowInTaskbar=false;ShowActivated=false;
         WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;
         AllowsTransparency=true;Background=Brushes.Transparent;
         WindowStartupLocation=WindowStartupLocation.Manual;UseLayoutRounding=true;
-        px=manager.DesktopIconPixels;Width=px+24;Height=px+38;Left=glyph.X;Top=glyph.Y;
+        owner=manager;layout=manager.DesktopLayout;
+        int px=layout.Pixels;
+        Width=layout.CardWidth;Height=px+layout.LabelHeight;Left=glyph.X;Top=glyph.Y;
         symbol=Glyph(glyph.Path.StartsWith("::")?"\uE770":"\uE8A5",26,"White");
-        var grid=new Grid();grid.Children.Add(symbol);grid.Children.Add(image);
+        grid.Children.Add(symbol);grid.Children.Add(image);
         image.Width=image.Height=px;
         RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
         path=glyph.Path;ReloadIcon();
-        var name=Txt(glyph.Name,12,"White");name.TextAlignment=TextAlignment.Center;
+        name=Txt(glyph.Name,12,"White");name.TextAlignment=TextAlignment.Center;
         name.TextTrimming=TextTrimming.CharacterEllipsis;name.MaxHeight=34;
         name.Effect=new System.Windows.Media.Effects.DropShadowEffect{ShadowDepth=1,BlurRadius=3,Opacity=1};
         grid.Background=B("#01000000");grid.HorizontalAlignment=HorizontalAlignment.Center;
@@ -562,25 +696,29 @@ internal sealed class LooseIcon:Window {
         Opacity=1;
     }
     internal void Place(DesktopGlyph glyph){
-        if(last==glyph)return;
-        if(!Forms.Screen.AllScreens.Any(s=>s.Bounds.Contains(glyph.X,glyph.Y)))
+        if(last==glyph&&layout==owner.DesktopLayout&&dpi==Native.GetDpiForWindow(Hwnd))return;
+        int px=owner.DesktopIconPixels;
+        var screen=Forms.Screen.AllScreens.FirstOrDefault(s=>s.Bounds.Contains(glyph.X+px/2,glyph.Y+px/2));
+        if(screen==null)
             throw new InvalidOperationException("图标超出当前显示器。");
-        last=glyph;
-        Position(glyph.X,glyph.Y);
-    }
-    internal void MoveNear(Native.Pt p)=>Position(p.X-px/2,p.Y-px/2);
-    void Position(int x,int y){
-        var screen=Forms.Screen.FromPoint(new System.Drawing.Point(x+px/2,y+px/2));
+        if(layout.Pixels!=px)ReloadIcon();
+        layout=owner.DesktopLayout;
+        name.Text=glyph.Name;
         var wa=screen.WorkingArea;
-        var scale=Native.GetDpiForWindow(Hwnd)/96.0;
+        int width=layout.CardWidth,height=px+layout.LabelHeight;
+        int x=Platform.Clamp(glyph.X-(width-px)/2,wa.Left,Math.Max(wa.Left,wa.Right-width));
+        int y=Platform.Clamp(glyph.Y,wa.Top,Math.Max(wa.Top,wa.Bottom-height));
+        // Move first. GetDpiForWindow otherwise returns the source monitor's scale.
+        if(Forms.Screen.FromHandle(Hwnd).DeviceName!=screen.DeviceName)
+            Native.SetWindowPos(Hwnd,0,x,y,width,height,0x14);
+        dpi=Native.GetDpiForWindow(Hwnd);
+        var scale=Math.Max(1,dpi/96.0);
         var size=px/scale;
-        image.Width=image.Height=size;
-        Width=Math.Max(size+8,72);Height=size+37;
-        var width=(int)Math.Round(Width*scale);
-        var height=(int)Math.Round(Height*scale);
-        x=Platform.Clamp(x-(width-px)/2,wa.Left,Math.Max(wa.Left,wa.Right-width));
-        y=Platform.Clamp(y,wa.Top,Math.Max(wa.Top,wa.Bottom-height));
+        grid.Width=grid.Height=image.Width=image.Height=size;
+        symbol.FontSize=Math.Min(26,size);
+        Width=width/scale;Height=height/scale;
         if(!Native.SetWindowPos(Hwnd,0,x,y,width,height,0x14))
             throw new InvalidOperationException("无法放置桌面图标。");
+        last=glyph;
     }
 }

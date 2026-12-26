@@ -48,6 +48,9 @@ internal sealed class Profile {
     public string? ColorHex {get;set;}
     public int Radius {get;set;}=12;
     public bool HideGroupedIcons {get;set;}=true;
+    public string DesktopSort {get;set;}="system";
+    public bool DesktopSortDescending {get;set;}
+    internal bool SortsDesktop=>DesktopSort!="system";
     public bool SortNewDesktop {get;set;}
     public bool LegacyChecked {get;set;}
     public bool FollowDesktopSize {get;set;}=true;
@@ -146,6 +149,8 @@ internal sealed class Profile {
         return count;
     }
     public void Normalize(){
+        DesktopSort=DesktopOrder.Normalize(DesktopSort);
+        if(!SortsDesktop)DesktopSortDescending=false;
         if(Tiles==null||Excluded==null||Tiles.Count>200||Tiles.Any(t=>t==null||string.IsNullOrWhiteSpace(t.Title)||t.Folder==null||t.Rules==null||t.Paths==null||!Guid.TryParseExact(t.Id,"N",out _))||Tiles.Select(t=>t.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=Tiles.Count)
             throw new InvalidDataException("布局文件内容不完整");
         OpenMs=Platform.Clamp(OpenMs,0,3000);CloseMs=Platform.Clamp(CloseMs,150,10000);
@@ -263,18 +268,27 @@ internal static class Files {
     }
     [DllImport("shell32.dll",ExactSpelling=true)]static extern int SHGetImageList(int size,ref Guid iid,out nint images);
     [DllImport("comctl32.dll")]static extern nint ImageList_GetIcon(nint images,int index,uint flags);
+    [DllImport("comctl32.dll")]static extern bool ImageList_GetIconSize(nint images,out int width,out int height);
     // Keep in-flight work, not every decoded native bitmap the user has ever seen.
     sealed class IconEntry {
+        internal readonly int Pixels;
+        internal IconEntry(int pixels)=>Pixels=pixels;
         internal Task<ImageSource?>? Pending;
-        internal WeakReference<ImageSource>? Bitmap;
-        internal (nint List,int Index) Key;
+        internal Picture? Source;
         internal bool Invalid;
     }
-    static readonly Dictionary<string,IconEntry> Icons=new(StringComparer.OrdinalIgnoreCase);
-    static readonly Dictionary<(nint List,int Index),WeakReference<ImageSource>> Pictures=new();
+    sealed class Picture {
+        internal (nint List,int Index,int Pixels) Key;
+        internal Lazy<BitmapSource?>? Decode;
+        internal WeakReference<ImageSource>? Bitmap;
+    }
+    static readonly Dictionary<string,Dictionary<int,IconEntry>> Icons=new(StringComparer.OrdinalIgnoreCase);
+    static int variants;
+    static readonly Dictionary<(nint List,int Index,int Pixels),Picture> Pictures=new();
     static readonly SemaphoreSlim Slots=new(3);
-    internal static void FillIcon(Image image,string path,UIElement fallback){
-        var task=IconAsync(path);
+    internal static void FillIcon(Image image,string path,UIElement fallback)=>FillIcon(image,path,fallback,48);
+    internal static void FillIcon(Image image,string path,UIElement fallback,int pixels){
+        var task=IconAsync(path,pixels);
         image.Tag=task;
         if(task.Status!=TaskStatus.RanToCompletion){
             // A slow shell extension must not pin an entire discarded tile through its visual tree.
@@ -288,26 +302,39 @@ internal static class Files {
             image.Source=bitmap;fallback.Visibility=Visibility.Hidden;
         }
     }
-    // Callers on the UI thread share the same request for a path. Once the last
+    // Share the same request for a path and physical pixel size. Once the last
     // visual releases a bitmap both cache levels allow its pixels to be collected.
-    internal static Task<ImageSource?> IconAsync(string path){
-        if(Icons.TryGetValue(path,out var entry)){
-            if(entry.Pending!=null)return entry.Pending;
-            if(entry.Bitmap!=null&&entry.Bitmap.TryGetTarget(out var bitmap))return Task.FromResult<ImageSource?>(bitmap);
-        }else{
-            if(Icons.Count>=1024)Icons.Remove(Icons.Keys.First());
-            Icons[path]=entry=new();
+    internal static Task<ImageSource?> IconAsync(string path)=>IconAsync(path,48);
+    internal static Task<ImageSource?> IconAsync(string path,int pixels){
+        pixels=Platform.Clamp(pixels,16,256);
+        lock(Pictures){
+            if(Icons.TryGetValue(path,out var sizes)&&sizes.TryGetValue(pixels,out var entry)){
+                if(entry.Pending!=null)return entry.Pending;
+                if(entry.Source?.Bitmap is {} cached&&cached.TryGetTarget(out var bitmap))
+                    return Task.FromResult<ImageSource?>(bitmap);
+            }else{
+                if(variants>=1024){
+                    var oldest=Icons.First();
+                    variants-=oldest.Value.Count;Icons.Remove(oldest.Key);
+                }
+                if(!Icons.TryGetValue(path,out sizes))Icons[path]=sizes=new();
+                sizes[pixels]=entry=new(pixels);variants++;
+            }
+            var task=LoadIcon(path,entry);
+            if(!task.IsCompleted)entry.Pending=task;
+            return task;
         }
-        var task=LoadIcon(path,entry);
-        if(!task.IsCompleted)entry.Pending=task;
-        return task;
     }
     internal static void InvalidateIcon(string path){
-        if(!Icons.TryGetValue(path,out var entry))return;
-        Icons.Remove(path);
         lock(Pictures){
-            entry.Invalid=true;
-            if(Pictures.TryGetValue(entry.Key,out var cached)&&cached==entry.Bitmap)Pictures.Remove(entry.Key);
+            if(!Icons.Remove(path,out var sizes))return;
+            variants-=sizes.Count;
+            foreach(var entry in sizes.Values){
+                entry.Invalid=true;
+                if(entry.Source is not {} source)continue;
+                source.Bitmap=null;source.Decode=null;
+                if(Pictures.TryGetValue(source.Key,out var cached)&&cached==source)Pictures.Remove(source.Key);
+            }
         }
     }
     // Reuse a bounded number of STA threads even when a user opens a large tile.
@@ -333,52 +360,78 @@ internal static class Files {
     static async Task<ImageSource?> LoadIcon(string path,IconEntry entry){
         await Slots.WaitAsync();
         try{
+            lock(Pictures)if(entry.Invalid)return null;
             if(!Shortcut(path))return await Task.Run(()=>ReadIcon(path,entry));
             return await ShellWorkers.Read(path,entry);
         }
         catch(Exception){return null;}
-        finally{entry.Pending=null;Slots.Release();}
+        finally{lock(Pictures)entry.Pending=null;Slots.Release();}
     }
-    static BitmapSource? DirectIcon(string path){
+    static BitmapSource? DirectIcon(string path,int pixels){
         SHGetFileInfo(path,0,out var info,(uint)Marshal.SizeOf<FileInfoW>(),0x100);
-        return info.icon==0?null:ShortcutIcons.Decode(info.icon);
+        return info.icon==0?null:ShortcutIcons.Decode(info.icon,pixels);
+    }
+    static BitmapSource? ListIcon(nint systemList,int index,int pixels){
+        BitmapSource? FromList(nint images,bool jumbo=false){
+            var icon=ImageList_GetIcon(images,index,1);
+            return icon==0?null:ShortcutIcons.Decode(icon,pixels,jumbo);
+        }
+        // List dimensions vary with Windows scaling. Prefer the smallest
+        // sufficient source, and ask for jumbo only beyond the extra-large list.
+        bool standard=ImageList_GetIconSize(systemList,out int width,out _)&&pixels<=width;
+        if(standard&&FromList(systemList) is {} normal)return normal;
+        var iid=new Guid("46EB5926-582E-4017-9FDF-E8998DAA0950");
+        if(SHGetImageList(2,ref iid,out var extra)>=0&&extra!=0){
+            try{
+                int limit=ImageList_GetIconSize(extra,out width,out _)?width:48;
+                if(pixels>limit&&SHGetImageList(4,ref iid,out var jumbo)>=0&&jumbo!=0){
+                    try{if(FromList(jumbo,true) is {} large)return large;}
+                    finally{Marshal.Release(jumbo);}
+                }
+                if(FromList(extra) is {} medium)return medium;
+            }finally{Marshal.Release(extra);}
+        }
+        return standard?null:FromList(systemList);
     }
     static ImageSource? ReadIcon(string path,IconEntry entry){
-        if(Shortcut(path)&&ShortcutIcons.Read(path) is {} custom){
+        int pixels=entry.Pixels;
+        ImageSource? Keep(BitmapSource? icon){
             lock(Pictures){
-                if(entry.Invalid)return null;
-                entry.Bitmap=new(custom);return custom;
+                if(entry.Invalid||icon==null)return null;
+                entry.Source=new(){Bitmap=new(icon)};
+                return icon;
             }
         }
-        var systemList=SystemIcon(path,out var info);
-        if(systemList==0)return DirectIcon(path);
-        // Use the real shell image index, never just the extension. Custom folder
-        // icons, applications and shortcut targets can have different icons.
-        var key=(systemList,info.index);
+        if(Shortcut(path)&&ShortcutIcons.Read(path,pixels) is {} custom)return Keep(custom);
+        var list=SystemIcon(path,out var info);
+        if(list==0)return Keep(DirectIcon(path,pixels));
+        int index=info.index;
+        var key=(list,index,pixels);
+        Picture source;
+        Lazy<BitmapSource?> decode;
         lock(Pictures){
             if(entry.Invalid)return null;
-            entry.Key=key;
-            if(Pictures.TryGetValue(key,out var cached)&&cached.TryGetTarget(out var existing)){
-                entry.Bitmap=cached;return existing;
+            if(!Pictures.TryGetValue(key,out var match)){
+                if(Pictures.Count>=512)Pictures.Remove(Pictures.Keys.First());
+                Pictures[key]=match=new(){Key=key};
+            }
+            entry.Source=source=match;
+            if(source.Bitmap!=null&&source.Bitmap.TryGetTarget(out var existing))return existing;
+            decode=source.Decode??=new(()=>ListIcon(list,index,pixels));
+        }
+        // Different paths can share the same image list slot. Decode it once,
+        // outside the cache lock, and release the strong reference on completion.
+        BitmapSource? bitmap=null;
+        try{bitmap=decode.Value;}
+        finally{
+            lock(Pictures){
+                if(source.Decode==decode){
+                    source.Decode=null;
+                    if(bitmap!=null)source.Bitmap=new(bitmap);
+                }
             }
         }
-        // Never hold the cache lock during a shell call or pixel conversion.
-        var iid=new Guid("46EB5926-582E-4017-9FDF-E8998DAA0950");
-        if(SHGetImageList(2,ref iid,out var large)>=0&&large!=0){
-            try{info.icon=ImageList_GetIcon(large,info.index,1);}
-            finally{Marshal.Release(large);}
-        }
-        if(info.icon==0)info.icon=ImageList_GetIcon(systemList,info.index,1);
-        var bitmap=(info.icon==0?null:ShortcutIcons.Decode(info.icon))??DirectIcon(path);
-        if(bitmap==null)return null;
-        lock(Pictures){
-            if(entry.Invalid)return null;
-            if(Pictures.TryGetValue(key,out var cached)&&cached.TryGetTarget(out var existing)){
-                entry.Bitmap=cached;return existing;
-            }
-            if(Pictures.Count>=512)Pictures.Remove(Pictures.Keys.First());
-            entry.Bitmap=Pictures[key]=new(bitmap);
-        }
-        return bitmap;
+        lock(Pictures)if(entry.Invalid)return null;
+        return bitmap??Keep(DirectIcon(path,pixels));
     }
 }

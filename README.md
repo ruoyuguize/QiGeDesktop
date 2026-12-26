@@ -2,7 +2,7 @@
 
 把文件、文件夹和快捷方式拖进可收起的格子，原件留在原处。**支持 Wallpaper Engine 交互壁纸**，格子之间的空白和收起后露出的区域可以继续点击、拖动。
 
-**[下载安装版 · Windows 11 x64](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.7/QiGeDesktop-0.4.7-Setup-x64.exe)**　·　[便携版 ZIP](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.7/QiGeDesktop-0.4.7-win-x64.zip)　·　[发布说明 v0.4.7](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.4.7)　·　[使用说明](docs/USAGE.md)
+**[下载安装版 · Windows 11 x64](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.10/QiGeDesktop-0.4.10-Setup-x64.exe)**　·　[便携版 ZIP](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.10/QiGeDesktop-0.4.10-win-x64.zip)　·　[发布说明 v0.4.10](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.4.10)　·　[使用说明](docs/USAGE.md)
 
 ## 为什么做栖格
 
@@ -10,11 +10,11 @@
 
 这是一个独立的个人项目，与腾讯和 Wallpaper Engine 官方均无隶属关系。我会根据自己的使用需求更新。欢迎在 [Issues](https://github.com/ruoyuguize/QiGeDesktop/issues) 分享使用体验，反馈问题时请隐去用户名、文件路径和私人桌面内容。
 
-![栖格桌面 0.4.7 格子外观设置，支持单独调整颜色、毛玻璃、背景透明度和圆角](docs/images/appearance.png)
+![栖格桌面 0.4.10 格子外观设置，支持单独调整颜色、毛玻璃、背景透明度和圆角](docs/images/appearance.png)
 
 ## 开始使用
 
-适用于 Windows 11 x64。精简版使用系统自带的 .NET Framework 4.8 或更高版本，其余依赖随包提供。无需另装 .NET 10。当前版本未签名，可用 [SHA256SUMS.txt](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.7/SHA256SUMS.txt) 核对下载文件。
+适用于 Windows 11 x64。精简版使用系统自带的 .NET Framework 4.8 或更高版本，其余依赖随包提供。无需另装 .NET 10。当前版本未签名，可用 [SHA256SUMS.txt](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.10/SHA256SUMS.txt) 核对下载文件。
 
 **如果已经安装 0.4.1 完整版**，请先在 Windows 的“已安装的应用”中卸载旧版。布局、分组和原文件会保留。
 
@@ -23,7 +23,20 @@
 3. 把文件拖入格子，跨格拖动可改变分组。要解除分组，拖回桌面空白处即可。**右键图标使用 Windows 文件菜单，其中的删除操作会作用于原件。**
 4. 右键格子标题或格内空白处可打开设置中心或退出。默认按 `Ctrl + Alt + G` 临时还原桌面，再按一次恢复格子。
 
-已安装 0.4.5 或 0.4.6 精简版时，可以直接覆盖安装到原目录，布局、分组和设置都会保留。建议先在“备份与恢复”中导出布局。导出的 JSON 包含路径和设置，原文件请另行备份。
+已安装 0.4.5 至 0.4.9 精简版时，可以直接覆盖安装到原目录，布局、分组和设置都会保留。建议先在“备份与恢复”中导出布局。导出的 JSON 包含路径和设置，原文件请另行备份。
+
+## 排列未入格的桌面图标
+
+在 **设置中心 → 格子与图标 → 桌面图标自动排序** 选择名称、大小或修改时间，右侧可切换升序和降序。启用排序后，图标从主屏开始，避开格子逐列排列。未入格的“此电脑”始终排第一。拖入格子后，其他图标自动补位，格内顺序不变。
+
+默认选择“跟随 Windows”。手动拖动时，栖格会读取 Windows 的网格对齐和自动排列选项。选择“跟随桌面”可让格内图标与系统图标大小一致。退出栖格后，Windows 保存的桌面位置仍然保留。
+
+<details>
+<summary>查看桌面排序和图标尺寸设置</summary>
+
+![格子与图标设置，包括桌面自动排序、分类预览和图标尺寸](docs/images/alignment.png)
+
+</details>
 
 ## 与 Wallpaper Engine 一起使用
 
@@ -32,11 +45,11 @@
 在自用双屏环境中试过交互壁纸的点击和拖动。不同壁纸的响应方式可能不同，可用快捷键临时隐藏格子，对照测试同一处热点。[查看实测范围](docs/TESTING.md) · [壁纸交互排查](docs/HOME-TEST.md)
 
 <details>
-<summary>查看壁纸交互设置和格子自动对齐</summary>
+<summary>查看壁纸交互设置</summary>
+
+截图使用独立演示模式，未注册全局快捷键，因此会显示“注册未生效”。正常运行时可在这里查看快捷键是否可用。
 
 ![调整自动收起、悬停展开和临时隐藏快捷键](docs/images/wallpaper-settings.png)
-
-![格子与图标设置，包括自动对齐、映射目录和分类预览](docs/images/alignment.png)
 
 </details>
 
@@ -56,9 +69,9 @@
 
 ## 图标显示与恢复
 
-从 0.4.7 起，启动时如果已启用去重，且格子里有桌面项目，栖格会先在后台准备格子，接管桌面图标后再显示格子。准备期间仍可使用系统图标。等待超时后，格子照常显示，系统图标继续保留。
+开启去重后，只要格子里有桌面项目或选用了桌面自动排序，栖格就会在启动时先准备图标，再显示格子。准备期间仍可使用系统图标。等待超时后，格子照常显示，系统图标继续保留。
 
-默认开启“隐藏桌面上的重复图标”。桌面项目入格后，栖格临时隐藏整套原生图标，在原位置用独立小窗口显示未分组项目。如果在 Windows“查看”中选择“显示桌面图标”，程序会重新核对图标并恢复去重。若要持续显示整套系统图标，请右键格子选择“恢复原生图标”或关闭去重。**不要为消除重复显示而删除原件。**
+默认开启“隐藏桌面上的重复图标”。栖格接管时会临时隐藏整套原生图标，用独立小窗口显示未分组项目。如果在 Windows“查看”中选择“显示桌面图标”，程序会重新核对图标并恢复去重。要持续显示整套系统图标，请右键格子选择“恢复原生图标”或关闭去重，这也会暂停栖格的桌面自动排序。**不要为消除重复显示而删除原件。**
 
 如果个别图标窗口暂时无法放到桌面层，栖格会先在原窗口上重试。持续失败时会保留或恢复系统图标。正常退出会还原系统图标。异常退出后，保护进程和下次启动会尝试恢复。
 

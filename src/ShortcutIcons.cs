@@ -13,31 +13,46 @@ internal static class ShortcutIcons {
     }
     [DllImport("shell32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
     static extern int SHDefExtractIconW(string file,int index,uint flags,out nint large,nint small,uint pixels);
-    static BitmapSource? Extract(string resource,int index,string shortcut){
+    static BitmapSource? Extract(string resource,int index,string shortcut,int pixels){
         if(string.IsNullOrWhiteSpace(resource))return null;
         var file=Environment.ExpandEnvironmentVariables(resource.Trim().Trim('"'));
         if(!Path.IsPathRooted(file))file=Path.Combine(Path.GetDirectoryName(shortcut)!,file);
         if(!Platform.Absolute(file)||file.StartsWith(@"\\")||!File.Exists(file))return null;
         var ext=Path.GetExtension(file).ToLowerInvariant();
         if(ext is not (".ico" or ".exe" or ".dll" or ".icl" or ".cpl" or ".mun"))return null;
-        if(SHDefExtractIconW(file,index,0,out var icon,0,48)!=0||icon==0)return null;
-        return Decode(icon);
+        if(SHDefExtractIconW(file,index,0,out var icon,0,(uint)pixels)!=0||icon==0)return null;
+        return Decode(icon,pixels);
     }
-    internal static BitmapSource? Decode(nint icon){
+    internal static BitmapSource? Decode(nint icon,int pixels,bool jumbo=false){
         try{
-            var pixels=Imaging.CreateBitmapSourceFromHIcon(icon,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
-            pixels.Freeze();
-            if(pixels.Format==PixelFormats.Bgra32||pixels.Format==PixelFormats.Pbgra32){
-                int stride=pixels.PixelWidth*4;
-                var bytes=new byte[stride*pixels.PixelHeight];
-                pixels.CopyPixels(bytes,stride,0);
-                for(int i=3;i<bytes.Length;i+=4)if(bytes[i]!=0)return pixels;
+            var bitmap=Imaging.CreateBitmapSourceFromHIcon(icon,Int32Rect.Empty,
+                BitmapSizeOptions.FromWidthAndHeight(pixels,pixels));
+            bitmap.Freeze();
+            if(bitmap.Format==PixelFormats.Bgra32||bitmap.Format==PixelFormats.Pbgra32){
+                int width=bitmap.PixelWidth,height=bitmap.PixelHeight;
+                var bytes=new byte[width*height*4];
+                bitmap.CopyPixels(bytes,width*4,0);
+                // The jumbo list can contain a small icon on an otherwise empty
+                // 256px canvas. Fall back to a smaller list instead of cropping
+                // the artwork or shrinking those transparent margins again.
+                int left=width,top=height,right=-1,bottom=-1;
+                for(int y=0;y<height;y++)for(int x=0;x<width;x++){
+                    var alpha=bytes[(y*width+x)*4+3];
+                    if(alpha==0)continue;
+                    if(!jumbo)return bitmap;
+                    if(alpha<8)continue;
+                    left=Math.Min(left,x);right=Math.Max(right,x);
+                    top=Math.Min(top,y);bottom=Math.Max(bottom,y);
+                    if(right-left+1>width/2||bottom-top+1>height/2)return bitmap;
+                }
                 return null;
             }
-            return pixels;
+            return bitmap;
+        }catch(Exception e) when(e is COMException or ArgumentException or NotSupportedException or IOException){
+            return null;
         }finally{Native.DestroyIcon(icon);}
     }
-    internal static BitmapSource? Read(string path){
+    internal static BitmapSource? Read(string path,int pixels){
         try{
             if(path.EndsWith(".url",StringComparison.OrdinalIgnoreCase)){
                 if(new FileInfo(path).Length>65536)return null;
@@ -46,7 +61,7 @@ internal static class ShortcutIcons {
                     if(line.StartsWith("IconFile=",StringComparison.OrdinalIgnoreCase))file=line.Substring(9);
                     if(line.StartsWith("IconIndex=",StringComparison.OrdinalIgnoreCase))int.TryParse(line.Substring(10),out index);
                 }
-                return Extract(file,index,path);
+                return Extract(file,index,path,pixels);
             }
             if(!path.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase))return null;
             var type=Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"),true)!;
@@ -54,10 +69,14 @@ internal static class ShortcutIcons {
             try{
                 ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(path,0);
                 var file=new StringBuilder(32768);
-                if(link.GetIconLocation(file,file.Capacity,out int index)==0&&
-                    Extract(file.ToString(),index,path) is {} custom)return custom;
+                string? resource=link.GetIconLocation(file,file.Capacity,out int index)==0?file.ToString():null;
+                if(resource!=null&&Extract(resource,index,path,pixels) is {} custom)return custom;
                 file.Clear();
-                if(link.GetPath(file,file.Capacity,0,4)==0)return Extract(file.ToString(),0,path);
+                if(link.GetPath(file,file.Capacity,0,4)==0){
+                    string target=file.ToString();
+                    if(index!=0||!string.Equals(resource,target,StringComparison.OrdinalIgnoreCase))
+                        return Extract(target,0,path,pixels);
+                }
             }finally{Marshal.ReleaseComObject(link);}
         }catch(Exception e) when(e is COMException or IOException or ArgumentException or UnauthorizedAccessException or NotSupportedException){}
         return null;
