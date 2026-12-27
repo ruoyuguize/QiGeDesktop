@@ -3,11 +3,74 @@ using System.Windows.Automation;
 namespace QiGe;
 // Noninteractive tests, using only demo windows and a scratch folder. No system input.
 internal static class Checks {
-    static IEnumerable<T> Children<T>(DependencyObject root) where T:DependencyObject{
+    internal static IEnumerable<T> Children<T>(DependencyObject root) where T:DependencyObject{
         for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){
             var element=VisualTreeHelper.GetChild(root,i);
             if(element is T match)yield return match;
             foreach(var child in Children<T>(element))yield return child;
+        }
+    }
+    static async Task CommandDialogs(Window owner,string work,string output,Action<bool,string> expect){
+        var prompt=RecycleBin.Confirmation(owner,new[]{@"D:\示例文件\计算器.lnk",@"D:\示例文件\画图.lnk"});
+        prompt.ContentRendered+=(_,_)=>{
+            SavePicture((FrameworkElement)prompt.Content,Path.Combine(output,"delete-prompt.png"));
+            expect(Children<Button>(prompt).Single(b=>b.IsDefault).IsCancel,"Delete 确认默认取消");
+            prompt.DialogResult=false;
+        };
+        expect(prompt.ShowDialog()==false,"取消 Delete 确认不会执行文件操作");
+        string? link=null;
+        var chooser=AppShortcuts.Picker(owner,app=>link=AppShortcuts.Create(app,work));
+        chooser.ContentRendered+=async (_,_)=>{
+            try{
+                TextBox Field(string label)=>Children<TextBox>(chooser).Single(b=>AutomationProperties.GetName(b)==label);
+                var field=Field("搜索应用名称");
+                var name=Field("快捷方式名称");
+                var create=Children<Button>(chooser).Single(b=>b.IsDefault);
+                var list=Children<ListBox>(chooser).Single();
+                field.Text="ChatGPT";
+                for(int i=0;i<150&&list.ItemsSource==null&&chooser.IsVisible;i++)await Task.Delay(50);
+                if(!chooser.IsVisible)return;
+                expect(list.ItemsSource!=null,"新建应用快捷方式在后台读取本机应用列表");
+                field.Text="";
+                var apps=list.Items.OfType<AppShortcuts.AppEntry>().ToArray();
+                var duplicate=apps.FirstOrDefault(a=>a.DuplicateName);
+                if(duplicate!=null){
+                    field.Text=duplicate.Name;
+                    list.SelectedItem=duplicate;list.ScrollIntoView(duplicate);chooser.UpdateLayout();
+                    expect(list.Items.Count>=2&&Children<TextBlock>(list).Any(t=>t.IsVisible&&t.Text==duplicate.Location),
+                        "同名应用可在列表内看见不同目标");
+                    SavePicture((FrameworkElement)chooser.Content,Path.Combine(output,"shortcut-duplicate.png"));
+                    field.Text=duplicate.Location;
+                    expect(list.Items.Contains(duplicate),"按显示路径查找不改动原始目标");
+                    field.Text=duplicate.Target;
+                    expect(list.Items.Contains(duplicate),"按应用标识或目标路径查找同名项");
+                }
+                field.Text=Guid.NewGuid().ToString("N");
+                expect(list.Items.Count==0&&!create.IsEnabled&&!name.IsEnabled,"搜索无匹配时清空旧选择并禁用创建");
+                field.Text="ChatGPT";
+                var match=list.Items.OfType<AppShortcuts.AppEntry>().FirstOrDefault(a=>a.Name=="ChatGPT");
+                if(match!=null){
+                    list.SelectedItem=match;
+                    expect(name.Text==match.Name&&name.IsEnabled&&create.IsEnabled,"选中应用后填充可编辑名称");
+                    name.Text=".lnk";expect(!create.IsEnabled,"拒绝只有扩展名的快捷方式");
+                    name.Text=new string('x',252);expect(!create.IsEnabled,"拒绝过长的快捷方式名称");
+                    name.Text="ChatGPT 自定义";
+                    chooser.UpdateLayout();
+                    SavePicture((FrameworkElement)chooser.Content,Path.Combine(output,"shortcut-picker.png"));
+                    Children<Button>(chooser).Single(b=>b.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+            }finally{if(chooser.IsVisible)chooser.DialogResult=false;}
+        };
+        if(chooser.ShowDialog()==true){
+            var icon=link==null?null:await Files.IconAsync(link,60) as BitmapSource;
+            expect(link==Path.Combine(work,"ChatGPT 自定义.lnk")&&File.Exists(link)&&icon!=null,
+                "应用选择器试建 ChatGPT 快捷方式及读取图标");
+            if(icon!=null){
+                var encoder=new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(icon));
+                using var image=File.Create(Path.Combine(output,"app-icon.png"));
+                encoder.Save(image);
+            }
         }
     }
     static void FileChecks(Manager m,string work,Action<bool,string> expect){
@@ -25,6 +88,39 @@ internal static class Checks {
         }
         CheckMenu(new[]{doc,link},"格内多项原生菜单覆盖同目录的文件和快捷方式");
         CheckMenu(new[]{doc,elsewhere},"格内多项原生菜单覆盖跨目录的同名文件");
+        var entry=new AppShortcuts.AppEntry("示例链接",link);
+        var copy=AppShortcuts.Create(entry,work);
+        expect(File.ReadAllBytes(copy).SequenceEqual(linkBytes)&&
+            (string)creator.CreateShortcut(copy).TargetPath==doc,"新建快捷方式保留原始目标与参数");
+        bool rejected=false;
+        try{AppShortcuts.Create(entry,work);}catch(IOException){rejected=true;}
+        expect(rejected&&File.ReadAllBytes(copy).SequenceEqual(linkBytes),"同名快捷方式拒绝覆盖");
+        var names=AppShortcuts.DisplayList(new[]{new AppShortcuts.AppEntry("Demo","b"),new("demo","a"),new("Other","c")});
+        expect(names.Count(a=>a.DuplicateName)==2&&names.Single(a=>!a.DuplicateName).Name=="Other",
+            "同名应用忽略大小写区分，单独的应用保留单行");
+        var safe=AppShortcuts.Create(entry with{Name="  CON.lnk "},work);
+        var nested=AppShortcuts.Create(entry with{Name=@"..\a/b:1"},work);
+        expect(Path.GetFileName(safe)=="_CON.lnk"&&Path.GetDirectoryName(nested)==work&&
+            File.ReadAllBytes(nested).SequenceEqual(linkBytes),"快捷方式保留名和路径分隔符不会写到指定目录外");
+        bool Rejects(string name,string target){
+            try{AppShortcuts.Create(new(name,target),work);return false;}catch(IOException){return true;}
+        }
+        expect(Rejects(" ... ",link)&&Rejects(new string('A',256),link)&&Rejects("无效目标","")&&
+            Rejects("不存在",Path.Combine(work,"missing.lnk")),"无效名称、目标或已移除的应用链接无法创建");
+        var pair=new[]{link,copy};
+        var stamps=pair.Select(RecycleBin.Identify).ToArray();
+        expect(RecycleBin.Matches(pair,stamps)&&!RecycleBin.Matches(new[]{copy,link},stamps)&&
+            RecycleBin.Identify(folder)!=stamps[0],"Delete 区分同内容的链接副本与文件夹");
+        var swapPath=Path.Combine(work,"替换测试.txt");
+        File.WriteAllText(swapPath,"original");
+        var beforeSwap=new[]{RecycleBin.Identify(swapPath)};
+        File.Move(swapPath,swapPath+".old");File.WriteAllText(swapPath,"original");
+        expect(!RecycleBin.Matches(new[]{swapPath},beforeSwap),"确认期间同名同内容文件被替换时拒绝继续删除");
+        var beforeEdit=new[]{RecycleBin.Identify(swapPath)};
+        File.AppendAllText(swapPath," edited");
+        expect(!RecycleBin.Matches(new[]{swapPath},beforeEdit),"确认期间文件内容修改后需重新选择");
+        expect(RecycleBin.Check(new[]{link,copy})==null&&RecycleBin.Check(new[]{link,DesktopOrder.Computer})!=null&&
+            RecycleBin.Check(new[]{Path.GetPathRoot(doc)!})!=null,"Delete 允许普通快捷方式，拒绝系统图标混选和磁盘根目录");
         var refs=Profile.New();var paths=refs.Tiles[0].Paths;
         paths.AddRange(new[]{doc,link,elsewhere});
         var swap=link+"~RF8dfe28.TMP";
@@ -356,7 +452,7 @@ internal static class Checks {
         Directory.CreateDirectory(work);Store.Dir=Path.Combine(work,"配置");
         TileFiles.LegacyRoot=Path.Combine(work,"旧格子");
         var log=Path.Combine(output,"verification.txt");
-        File.WriteAllText(log,"栖格桌面 0.4.13    "+DateTime.Now+"\n");
+        File.WriteAllText(log,"栖格桌面 0.4.15    "+DateTime.Now+"\n");
         int failures=0;
         void Report(string line)=>File.AppendAllText(log,line+Environment.NewLine);
         void Expect(bool success,string name){Report((success?"PASS ":"FAIL ")+name);if(!success)failures++;}
@@ -364,6 +460,9 @@ internal static class Checks {
         app.Startup+=async (_,_)=>{
           try{
             var p=Profile.New();
+            Expect(Manager.DeleteKey(Key.Delete,ModifierKeys.None,false)&&!Manager.DeleteKey(Key.Delete,ModifierKeys.None,true)&&
+                !Manager.DeleteKey(Key.Delete,ModifierKeys.Shift,false)&&!Manager.DeleteKey(Key.Delete,ModifierKeys.Control,false)&&
+                !Manager.DeleteKey(Key.Back,ModifierKeys.None,false),"Delete 忽略重复按键、组合键及退格键");
             TileAlignment.Checks(Expect);
             GridChecks(Expect);
             SortChecks(work,Expect);
@@ -410,7 +509,7 @@ internal static class Checks {
             p.RemoveRef(p.Tiles[0],fn);p.Classify(new[]{fn});
             Expect(!p.Tiles.Any(g=>g.Paths.Contains(fn)),"移除引用后不自动补回");
             var mapping=p.NewGroup("目录",work);
-            Expect(!p.Assign(mapping,fn)&&Files.Visible(work).Contains(fn),"只读映射");
+            Expect(!p.Assign(mapping,fn)&&Files.Visible(work).Contains(fn),"映射目录不接收分组引用");
             p.Tiles[0].X=41;p.Tiles[0].Folded=true;Store.Save(p);
             var saved=Store.Load();Expect(saved.Tiles[0].Folded&&saved.Tiles[0].X==41,"布局写入和读取");
             Store.Save(p);File.WriteAllText(Store.Config,"{");var back=Store.Load();
@@ -463,6 +562,8 @@ internal static class Checks {
             Expect(styled.Tiles.All(t=>styled.OpacityOf(t)==70)&&styled.Tiles[1].Radius==27,"统一调整透明度保留独立圆角");
             SavePicture((FrameworkElement)settings.Content,Path.Combine(output,"appearance.png"));
             settings.Close();
+            manager.CheckDeletedReferences(work,Expect);
+            using(var changes=new Manager(null,true))changes.CheckFileChanges(work,Expect);
             manager.CheckGroupDrop(Expect);
             Expect(Manager.OpenOnClick(2,ModifierKeys.None)&&!Manager.OpenOnClick(1,ModifierKeys.None)&&
                 !Manager.OpenOnClick(2,ModifierKeys.Shift)&&!Manager.OpenOnClick(2,ModifierKeys.Control),
@@ -479,6 +580,7 @@ internal static class Checks {
             Expect(!real.Staged&&real.Opacity==1&&real.IsHitTestVisible,"接管后窗格可见并接受输入");
             Expect(!Native.ArrangeDesktop(0,new List<nint>{real.Hwnd},out _),"缺少桌面窗口时不将图标置顶");
             await manager.CheckLayerRetry(fn,real.Hwnd,Expect);
+            await CommandDialogs(real,work,output,Expect);
             var visual=(Grid)((Border)real.Content).Child;
             var viewer=(ScrollViewer)((Border)visual.Children[1]).Child;
             var entries=(WrapPanel)viewer.Content;
@@ -492,7 +594,12 @@ internal static class Checks {
                 $"格内图源与显示宽度跟随桌面 {manager.DesktopIconPixels} 像素");
             var label=Children<TextBlock>(real).First(c=>c.Text==standalone.Title);
             Expect(Math.Abs(label.TranslatePoint(new(label.ActualWidth/2,0),real).X-real.ActualWidth/2)<1.5,"标题以格子中心线对齐");
-            real.BeginEdit();var editor=Children<TextBox>(real).Single();editor.Text="新名字";real.EndEdit(true);
+            real.SelectOnly(real.Cards.First());
+            real.BeginEdit();var editor=Children<TextBox>(real).Single();
+            bool requested=false;manager.CheckDeleteRequest=_=>requested=true;
+            Manager.TestDeleteKey(editor);manager.CheckDeleteRequest=null;
+            Expect(!requested,"编辑格子名称时 Delete 留给文字输入框");
+            editor.Text="新名字";real.EndEdit(true);
             Expect(Native.IsDesktopTool(real.Hwnd)&&editor.Visibility==Visibility.Collapsed,"重命名后窗格保持 Alt+Tab 排除标记");
             Expect(standalone.Title=="新名字"&&label.Text==standalone.Title,"标题原位改名提交");
             real.BeginEdit();editor.Text="取消";real.EndEdit(false);
@@ -528,7 +635,29 @@ internal static class Checks {
                     RoutedEvent=UIElement.MouseLeftButtonDownEvent});
                 entry.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){
                     RoutedEvent=UIElement.MouseLeftButtonUpEvent});
-                Expect(entry.Marked&&!mapped.AllowDrop&&mapped.SelectedPaths().Single()==entry.Path,"只读映射格内选择保留，不接受拖放");
+                Expect(entry.Marked&&!mapped.AllowDrop&&mapped.SelectedPaths().Single()==entry.Path,"映射格内选择保留，不接受拖放");
+                string[] mappedRequest=Array.Empty<string>();
+                manager.CheckDeleteRequest=paths=>mappedRequest=paths;
+                try{Manager.TestDeleteKey(entry);}finally{manager.CheckDeleteRequest=null;}
+                Expect(mappedRequest.SequenceEqual(new[]{entry.Path}),"映射格 Delete 仅请求选中路径");
+                var current=entry.Path;
+                mapped.Refresh();mapped.UpdateLayout();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                entry=mapped.Cards.Single(c=>c.Path==current);
+                mappedRequest=Array.Empty<string>();
+                manager.CheckDeleteRequest=paths=>mappedRequest=paths;
+                try{
+                    if(Keyboard.FocusedElement is FrameworkElement focused&&Window.GetWindow(focused)==mapped)
+                        Manager.TestDeleteKey(focused);
+                }finally{manager.CheckDeleteRequest=null;}
+                Expect(entry.Marked&&mappedRequest.SequenceEqual(new[]{current}),"格内刷新后 Delete 仍作用于保留的选区");
+                var warning=RecycleBin.Confirmation(mapped,new[]{fn});
+                warning.ContentRendered+=(_,_)=>{
+                    Expect(Children<TextBlock>(warning).Any(x=>x.Text.Contains("映射的源文件夹")),
+                        "删除映射格原件前明确提示源文件夹");
+                    warning.DialogResult=false;
+                };
+                warning.ShowDialog();
                 real.SelectOnly(Children<IconCard>(real).First());
                 Expect(!entry.Marked&&real.SelectedPaths().Single()==fn,"切换格子只保留当前格内选择");
                 real.Refresh();real.UpdateLayout();
@@ -580,6 +709,16 @@ internal sealed partial class TileWindow {
         PressIcon(list[1],ModifierKeys.Control);
         expect(PressIcon(first,ModifierKeys.None)&&SelectionFor(first).SequenceEqual(new[]{first.Path,list[2].Path}),
             "Ctrl 切换后拖动或右键保留多选项");
+        string[] request=Array.Empty<string>();
+        Manager.CheckDeleteRequest=paths=>request=paths;
+        try{
+            var key=QiGe.Manager.TestDeleteKey(first);
+            expect(key.Handled&&request.SequenceEqual(new[]{first.Path,list[2].Path}),
+                "格内 Delete 只请求处理当前选中的两项");
+            request=Array.Empty<string>();
+            WithMenu(()=>QiGe.Manager.TestDeleteKey(first));
+            expect(request.Length==0,"右键菜单打开时 Delete 不处理选区");
+        }finally{Manager.CheckDeleteRequest=null;}
         var end=list[1].TranslatePoint(new Point(list[1].ActualWidth/2,first.ActualHeight/2),surface);
         BeginBand(new Point(),ModifierKeys.None);UpdateBand(end);
         expect(band.IsVisible&&SelectedPaths().SequenceEqual(list.Take(2).Select(x=>x.Path)),"格内框选命中前两项");
@@ -597,13 +736,77 @@ internal sealed partial class TileWindow {
 // This partial class is excluded from release builds. Exercise the real
 // failure path without acquiring a lease or modifying Explorer's icon flags.
 internal sealed partial class Manager {
+    internal static KeyEventArgs TestDeleteKey(FrameworkElement item){
+        var key=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(item),Environment.TickCount,Key.Delete){
+            RoutedEvent=Keyboard.PreviewKeyDownEvent};
+        item.RaiseEvent(key);return key;
+    }
     internal void LoadTestMetrics()=>DesktopLayout=DesktopView.ReadMetrics();
+    internal void CheckDeletedReferences(string work,Action<bool,string> expect){
+        var existing=Path.Combine(work,"保留的原件.txt");
+        var removed=Path.Combine(work,"已回收的快捷方式.lnk");
+        File.WriteAllText(existing,"keep");
+        var tile=Config.Tiles.First(t=>!t.Mapped);
+        tile.Paths.AddRange(new[]{existing,removed});
+        RefreshDeleted(new[]{removed,existing});
+        expect(tile.Paths.Contains(existing)&&!tile.Paths.Contains(removed)&&!Config.Excluded.Contains(removed)&&
+            folderChanges.Contains(tile),"Delete 完成后仅清理已消失项，保留取消项且不屏蔽同名新文件");
+        Config.RemoveRef(tile,existing);
+        Config.RemoveRef(tile,removed);
+        RefreshDeleted(new[]{removed,existing});
+        expect(Config.Excluded.Contains(existing)&&!Config.Excluded.Contains(removed)&&
+            Config.Classify(new[]{removed,existing})==1&&Config.Tiles.Any(t=>t.Paths.Contains(removed)),
+            "拖出后删除允许同名新建项重新分类，取消项保留手动排除");
+        Config.Forget(removed);Config.Excluded.Remove(existing);folderChanges.Clear();
+    }
+    internal void CheckFileChanges(string work,Action<bool,string> expect){
+        var dir=Directory.CreateDirectory(Path.Combine(work,"文件通知")).FullName;
+        var old=Path.Combine(dir,"1.txt");var next=Path.Combine(dir,"2.txt");
+        File.WriteAllText(old,"first");File.WriteAllText(next,"next");
+        File.SetLastWriteTimeUtc(old,DateTime.UtcNow.AddHours(-1));
+        Tile normal=new(){Sort=3,Paths=new(){old,next}},mapped=new(){Folder=dir,Sort=3};
+        Tile byName=new(){Sort=1,Folder=dir};
+        Config.Tiles=new(){normal,mapped,byName};Config.SortNewDesktop=true;
+        void Change(WatcherChangeTypes kind,string name)=>NotifyFolder(dir,new FileSystemEventArgs(kind,dir,name),true);
+        void Rename(string from,string to)=>NotifyFolder(dir,new RenamedEventArgs(WatcherChangeTypes.Renamed,dir,to,from),true);
+        Change(WatcherChangeTypes.Created,"new.tmp");Rename("new.tmp","临时.lnk");Rename("临时.lnk","工具.lnk");
+        expect(incoming.SetEquals(new[]{Path.Combine(dir,"工具.lnk")}),"新建后连续重命名只按最后名称自动分类");
+        Change(WatcherChangeTypes.Deleted,"工具.lnk");Rename("old.lnk","renamed.lnk");
+        expect(incoming.Count==0,"新建后立即删除和普通改名不残留待分类项");
+        Change(WatcherChangeTypes.Created,"保留.lnk");
+        const string tmp="保留.lnk~RF8dfe28.TMP";
+        Rename("保留.lnk",tmp);Change(WatcherChangeTypes.Deleted,tmp);
+        expect(incoming.SetEquals(new[]{Path.Combine(dir,"保留.lnk")}),"快捷方式临时替换不会把备份纳入待分类");
+        incoming.Clear();
+        SyncFolder(); // Drain the preceding create/rename notifications first.
+        var windows=new[]{normal,mapped,byName}.Select(t=>new TileWindow(t,Config,this)).ToArray();
+        Windows.AddRange(windows);
+        try{
+            expect(windows.Take(2).All(w=>w.Cards.First().Path==next),"普通格与映射格都按修改时间初始化");
+            File.SetLastWriteTimeUtc(old,DateTime.UtcNow.AddHours(1));
+            NotifyFolder(dir,new FileSystemEventArgs(WatcherChangeTypes.Changed,dir,"1.txt"),false);
+            expect(folderChanges.SetEquals(new[]{normal,mapped}),"修改文件时只刷新受影响且按时间排序的格子");
+            SyncFolder();
+            expect(windows.All(w=>w.Cards.First().Path==old)&&folderChanges.Count==0,
+                "原地保存后普通格与映射格立即重排，名称排序稳定");
+        }finally{foreach(var window in windows)window.Close();Windows.Clear();}
+    }
     internal void CheckGroupDrop(Action<bool,string> expect){
         var area=Forms.Screen.AllScreens.Last().WorkingArea;
         var native=new[]{new DesktopGlyph("a","A",area.Left+12,area.Top+4),
             new DesktopGlyph("b","B",area.Left+12,area.Top+102),
             new DesktopGlyph("c","C",area.Left+12,area.Top+200)};
         var center=new Native.Pt(area.Left+area.Width/2,area.Top+area.Height/2);
+        DesktopLayout=DesktopMetrics.Default;
+        int half=DesktopIconPixels/2;
+        var top=native[0];
+        dropped["a"]=new System.Drawing.Point(int.MinValue/2,int.MinValue/2);
+        dropped["b"]=new System.Drawing.Point(top.X+half,top.Y+half);
+        PrioritizeDrop("b",new[]{"a","b"});
+        var moved=ArrangeIcons(native,native);
+        expect(moved[1].X==top.X&&moved[1].Y==top.Y&&moved.Select(g=>(g.X,g.Y)).Distinct().Count()==3&&moved[2]==native[2],
+            "多选移到屏幕边缘时越界成员不会抢占抓取项的落点");
+        ClearDrops();
         foreach(bool snap in new[]{false,true}){
             DesktopLayout=DesktopMetrics.Default with{Snap=snap,Auto=false};
             QueueDrop("b",new[]{"a","b","c"},center);
@@ -633,6 +836,45 @@ internal sealed partial class Manager {
             PressIcon(path,ModifierKeys.None);
             expect(icon.Marked&&card.CornerRadius.TopLeft==7&&card.Background==B("#28FFFFFF"),"桌面图标高亮与格内一致，单层半透明圆角");
             ClearSelection();
+            card.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){
+                RoutedEvent=UIElement.MouseLeftButtonDownEvent});
+            card.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){
+                RoutedEvent=UIElement.MouseLeftButtonUpEvent});
+            expect(icon.IsActive&&card.IsKeyboardFocused&&icon.Marked&&!card.IsMouseCaptured,
+                "散放图标模拟完整单击后获得键盘焦点并释放鼠标");
+            expect(IsDesktopWindow(host)&&IsDesktopWindow(Native.GetShellWindow())&&!IsDesktopWindow(icon.Hwnd)&&
+                !IsDesktopWindow(tile)&&!IsDesktopWindow(0),"桌面键盘判定排除格子和图标窗口");
+            BeginSelection(new Native.Pt(area.X,area.Y),ModifierKeys.None);
+            EndSelection(true,true);
+            FreshDesktopDelete(true,false);
+            expect(icon.Marked&&FreshDesktopDelete(true,true)&&!FreshDesktopDelete(true,true),
+                "Esc 恢复框选后接受首次 Delete，按住不重复");
+            FreshDesktopDelete(true,false);
+            expect(!FreshDesktopDelete(false,true)&&!FreshDesktopDelete(true,true),
+                "切换到其他应用后不再处理旧框选的 Delete");
+            ClearSelection();
+            string[] request=Array.Empty<string>();
+            CheckDeleteRequest=paths=>request=paths;
+            try{
+                var none=TestDeleteKey(card);
+                expect(!none.Handled&&request.Length==0,"未选择时按 Delete 不会补选鼠标下的项目");
+                PressIcon(path,ModifierKeys.None);
+                var key=TestDeleteKey(card);
+                expect(key.Handled&&request.SequenceEqual(new[]{path}),"散放图标接收 Delete 并传递原路径");
+                var cancel=RecycleBin.Confirmation(icon,request);
+                cancel.ContentRendered+=(_,_)=>{
+                    request=Array.Empty<string>();
+                    var inactive=TestDeleteKey(card);
+                    expect(!inactive.Handled&&request.Length==0,"删除确认框有焦点时，底层图标拒绝重复按键");
+                    Checks.Children<Button>(cancel).Single(b=>b.IsCancel).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                };
+                bool cancelled=cancel.ShowDialog()==false;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var again=TestDeleteKey(card);
+                expect(cancelled&&icon.IsActive&&card.IsKeyboardFocused&&again.Handled&&
+                    request.SequenceEqual(new[]{path})&&File.Exists(path),"取消确认后不必重新点击，焦点、选择和再次 Delete 有效");
+                ClearSelection();
+            }finally{CheckDeleteRequest=null;}
             var order=new List<nint>{tile,handle};
             expect(Native.ArrangeDesktop(host,order,out _)&&Native.GetWindow(host,3)==handle&&
                 Native.GetWindow(handle,3)==tile,"新增图标位于窗格和桌面之间");

@@ -28,7 +28,7 @@ internal static class ShellMenu {
         public Native.Pt point;
     }
     [DllImport("shell32.dll",ExactSpelling=true,CharSet=CharSet.Unicode,PreserveSig=false)]
-    static extern void SHCreateItemFromParsingName(string path,nint context,ref Guid iid,
+    internal static extern void SHCreateItemFromParsingName(string path,nint context,ref Guid iid,
         [MarshalAs(UnmanagedType.Interface)]out DesktopView.IShellItem item);
     [ComImport,Guid("000214E6-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IShellFolder {
@@ -156,6 +156,7 @@ internal static class ShellMenu {
     [DllImport("user32.dll")] static extern bool DestroyMenu(nint menu);
     [DllImport("user32.dll")] static extern uint TrackPopupMenuEx(nint menu,uint flags,int x,int y,nint owner,nint args);
     static bool showing;
+    internal static bool Showing=>showing;
     internal static void Show(Window owner,string path)=>Show(owner,new[]{path});
     internal static void Show(Window owner,string[] paths){
         if(showing||paths.Length==0||!Native.GetCursorPos(out var point))return;

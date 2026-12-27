@@ -4,9 +4,9 @@ namespace QiGe;
 // Read their local icon resource first, without opening the target or resolving a URL.
 internal static class ShortcutIcons {
     [ComImport,Guid("000214F9-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IShellLink {
+    internal interface IShellLink {
         [PreserveSig] int GetPath([Out,MarshalAs(UnmanagedType.LPWStr)]StringBuilder path,int size,nint data,uint flags);
-        void GetIDList();void SetIDList();void GetDescription();void SetDescription();
+        void GetIDList(out nint id);void SetIDList(nint id);void GetDescription();void SetDescription();
         void GetWorkingDirectory();void SetWorkingDirectory();void GetArguments();void SetArguments();
         void GetHotkey();void SetHotkey();void GetShowCmd();void SetShowCmd();
         [PreserveSig] int GetIconLocation([Out,MarshalAs(UnmanagedType.LPWStr)]StringBuilder path,int size,out int index);
@@ -52,6 +52,10 @@ internal static class ShortcutIcons {
             return null;
         }finally{Native.DestroyIcon(icon);}
     }
+    internal static IShellLink NewLink(){
+        var type=Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"),true)!;
+        return (IShellLink)Activator.CreateInstance(type)!;
+    }
     internal static BitmapSource? Read(string path,int pixels){
         try{
             if(path.EndsWith(".url",StringComparison.OrdinalIgnoreCase)){
@@ -64,8 +68,7 @@ internal static class ShortcutIcons {
                 return Extract(file,index,path,pixels);
             }
             if(!path.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase))return null;
-            var type=Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"),true)!;
-            var link=(IShellLink)Activator.CreateInstance(type)!;
+            var link=NewLink();
             try{
                 ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(path,0);
                 var file=new StringBuilder(32768);

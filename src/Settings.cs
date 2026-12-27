@@ -24,7 +24,7 @@ internal sealed partial class Settings : Window {
         var logo=new Image {Source=BitmapDecoder.Create(new Uri("pack://application:,,,/qige.ico"),BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames.OrderByDescending(f=>f.PixelWidth).First(),Width=40,Height=40};
         RenderOptions.SetBitmapScalingMode(logo,BitmapScalingMode.HighQuality);
         var side=new DockPanel{LastChildFill=true,Width=194,Margin=new Thickness(0)};
-        var brand=Row(logo,Stack(Txt("栖格桌面",18,Ink,true),Txt("设置中心    0.4.13",11.5,Muted)).Gap(left:12)).Gap(24,22,22);
+        var brand=Row(logo,Stack(Txt("栖格桌面",18,Ink,true),Txt("设置中心    0.4.15",11.5,Muted)).Gap(left:12)).Gap(24,22,22);
         DockPanel.SetDock(brand,Dock.Top);side.Children.Add(brand);
         var close=Btn("退出并还原桌面",m.Quit).Gap(bottom:20,left:15,right:15);
         close.HorizontalContentAlignment=HorizontalAlignment.Center;
@@ -165,6 +165,7 @@ internal sealed partial class Settings : Window {
         Add(Actions(Btn("新建格子",()=>m.Create(false),true),Btn("映射文件夹",()=>m.Create(true)),Btn("分类预览",m.Arrange),Btn("撤销上次整理",m.Undo)));
         ((Button)((StackPanel)body.Children[1]).Children[3]).IsEnabled=File.Exists(Store.Last);
         DesktopSortCard();
+        ActionRow("应用快捷方式","选择已安装的应用，在桌面上创建快捷方式。",Btn("新建快捷方式…",()=>m.NewShortcut(this)));
         ToggleRow("隐藏快捷方式小箭头","只影响格子内的图标。系统桌面和资源管理器保持原样。",C.ArrowsOff,on=>{C.ArrowsOff=on;Apply();});
         ToggleRow("新项目自动分类","仅对新出现的桌面文件应用分组规则。原路径保持不变。",C.SortNewDesktop,on=>{C.SortNewDesktop=on;C.AutoSort=on;m.Changed();});
         ActionRow("图标尺寸","默认跟随系统桌面，拖放时不修改文件内容。",Choice(new[]{"跟随桌面","小","中","大"},C.FollowDesktopSize?0:C.IconSize<30?1:C.IconSize>39?3:2,i=>{
@@ -388,6 +389,6 @@ internal sealed partial class Settings : Window {
         ActionRow("还原系统图标","关闭重复图标隐藏，保留文件分组。",Btn("恢复",()=>{m.GroupIcons(false);}));
         ActionRow("本地配置文件","布局与恢复信息仅保存在本机。",Btn("打开目录",()=>{Directory.CreateDirectory(Store.Dir);Native.Open(Store.Dir);}));
         if(Directory.Exists(TileFiles.LegacyRoot))ActionRow("旧版格子文件","0.2 版收纳的文件保留在原位置。",Btn("打开目录",()=>Native.Open(TileFiles.LegacyRoot)));
-        Add(Txt("栖格桌面 0.4.13    Windows x64",13,Muted));
+        Add(Txt("栖格桌面 0.4.15    Windows x64",13,Muted));
     }
 }

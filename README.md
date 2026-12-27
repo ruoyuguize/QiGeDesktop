@@ -2,7 +2,7 @@
 
 把文件、文件夹和快捷方式拖进可收起的格子，原件留在原处。**支持 Wallpaper Engine 交互壁纸**，格子之间的空白和收起后露出的区域可以继续点击、拖动。
 
-**[下载安装版 · Windows 11 x64](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.13/QiGeDesktop-0.4.13-Setup-x64.exe)**　·　[便携版 ZIP](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.13/QiGeDesktop-0.4.13-win-x64.zip)　·　[发布说明 v0.4.13](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.4.13)　·　[使用说明](docs/USAGE.md)
+**[下载安装版 · Windows 11 x64](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.15/QiGeDesktop-0.4.15-Setup-x64.exe)**　·　[便携版 ZIP](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.15/QiGeDesktop-0.4.15-win-x64.zip)　·　[发布说明 v0.4.15](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.4.15)　·　[使用说明](docs/USAGE.md)
 
 ## 为什么做栖格
 
@@ -10,20 +10,35 @@
 
 这是一个独立的个人项目，与腾讯和 Wallpaper Engine 官方均无隶属关系。我会根据自己的使用需求更新。欢迎在 [Issues](https://github.com/ruoyuguize/QiGeDesktop/issues) 分享使用体验，反馈问题时请隐去用户名、文件路径和私人桌面内容。
 
-![栖格桌面 0.4.13 格子外观设置，支持单独调整颜色、毛玻璃、背景透明度和圆角](docs/images/appearance.png)
+![栖格桌面 0.4.15 格子外观设置，支持单独调整颜色、毛玻璃、背景透明度和圆角](docs/images/appearance.png)
 
 ## 开始使用
 
-适用于 Windows 11 x64。精简版使用系统自带的 .NET Framework 4.8 或更高版本，其余依赖随包提供。无需另装 .NET 10。当前版本未签名，可用 [SHA256SUMS.txt](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.13/SHA256SUMS.txt) 核对下载文件。
+适用于 Windows 11 x64。精简版使用系统自带的 .NET Framework 4.8 或更高版本，其余依赖随包提供。无需另装 .NET 10。当前版本未签名，可用 [SHA256SUMS.txt](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.4.15/SHA256SUMS.txt) 核对下载文件。
 
 **如果已经安装 0.4.1 完整版**，请先在 Windows 的“已安装的应用”中卸载旧版。布局、分组和原文件会保留。
 
-1. 运行安装包，安装后在开始菜单搜索“栖格桌面”。也可以完整解压便携版，运行其中的 `栖格桌面.exe`。两个版本共用当前账户的布局。
+1. 运行 `QiGeDesktop-0.4.15-Setup-x64.exe`，安装后在开始菜单搜索“栖格桌面”。也可以完整解压 `QiGeDesktop-0.4.15-win-x64.zip`，运行其中的 `栖格桌面.exe`。两个版本共用当前账户的布局。
 2. 先退出其他桌面整理工具。检测到腾讯桌面整理时，栖格会自动暂停。退出腾讯桌面整理后，在“桌面概览”中选择“恢复整理”。
 3. 把文件拖入格子，跨格拖动可改变分组。要解除分组，拖回桌面空白处即可。**右键图标使用 Windows 文件菜单，其中的删除操作会作用于原件。**
 4. 右键格子标题或格内空白处可打开设置中心或退出。默认按 `Ctrl + Alt + G` 临时还原桌面，再按一次恢复格子。
 
-已安装 0.4.5 至 0.4.12 精简版时，可以直接覆盖安装到原目录，布局、分组和设置都会保留。建议先在“备份与恢复”中导出布局。导出的 JSON 包含路径和设置，原文件请另行备份。
+已安装 0.4.5 至 0.4.14 精简版时，可以直接覆盖安装到原目录，布局、分组和设置都会保留。建议先在“备份与恢复”中导出布局。导出的 JSON 包含路径和设置，原文件请另行备份。
+
+## 新建和删除快捷方式
+
+右键格子标题或空白处，选择“新建应用快捷方式…”。也可以从“设置中心 → 格子与图标 → 应用快捷方式”打开。搜索应用名称、标识或路径，例如 ChatGPT。核对同名应用的目标，按需改名后点击“创建到桌面”。已有的同名链接会保留。
+
+在栖格接管的桌面或展开的格子内，选中一项或多项后按 `Delete`。核对完整路径，点击“移到回收站”。**删除快捷方式只移除链接。直接选中的文件和文件夹会从原位置移除，映射文件夹也一样。** 如只想解除分组，请把图标拖回桌面。
+
+<details>
+<summary>查看新建快捷方式和删除确认窗口</summary>
+
+![搜索 ChatGPT 并自定义快捷方式名称](docs/images/shortcut-picker.png)
+
+![删除前核对所选快捷方式的路径](docs/images/delete-prompt.png)
+
+</details>
 
 ## 框选和批量整理
 

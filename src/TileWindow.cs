@@ -431,11 +431,13 @@ internal sealed partial class TileWindow : Window {
         Manager.BindDrag(entry,image,this);
         entry.MouseRightButtonUp+=(_,e)=>{
             e.Handled=true;
-            pending.Stop();menu=true;
-            try{ShellMenu.Show(this,SelectionFor(entry));}
-            finally{menu=false;Schedule();}
+            WithMenu(()=>ShellMenu.Show(this,SelectionFor(entry)));
         };
         return entry;
+    }
+    internal void WithMenu(Action action){
+        pending.Stop();menu=true;
+        try{action();}finally{menu=false;Schedule();}
     }
     void Popup(ContextMenu m){
         pending.Stop();menu=true;
@@ -462,6 +464,7 @@ internal sealed partial class TileWindow : Window {
         if(Tile.Mapped)menu.Items.Add(MI("\uE8B7","打开映射目录",()=>Native.Open(Tile.Folder)));
         menu.Items.Add(Divider());
         menu.Items.Add(MI("\uE710","新建格子",()=>Manager.Create(false)));
+        menu.Items.Add(MI("\uE8A7","新建应用快捷方式…",()=>Dispatcher.BeginInvoke(()=>WithMenu(()=>Manager.NewShortcut(this)))));
         menu.Items.Add(MI("\uE738","移除格子…",()=>Manager.Remove(Tile),danger:true));
         menu.Items.Add(Divider());
         menu.Items.Add(MI("\uE713","设置中心",()=>Manager.ShowSettings()));

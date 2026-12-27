@@ -13,6 +13,24 @@ internal sealed partial class Manager {
     DispatcherTimer? selectionTimer;
     internal bool WatchesDesktopSelection=>selectionTimer?.IsEnabled==true;
     bool primaryDown,escapeHeld;
+    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
+    bool shellKeys,deleteHeld;
+    bool DesktopHasFocus()=>IsDesktopWindow(GetForegroundWindow());
+    // Marquee input stays with Explorer. Only observe a fresh Delete press
+    // while that same desktop selection still has the foreground.
+    void SampleDesktopDelete(){
+        if(!shellKeys)return;
+        if(!FreshDesktopDelete(DesktopHasFocus(),Down(0x2E))||
+           SelectionKeys()!=ModifierKeys.None||Down(0x12)||Down(0x5B)||Down(0x5C))return;
+        var owner=loose.Values.FirstOrDefault(i=>i.IsVisible&&i.Marked);
+        if(owner!=null)DeleteSelection(owner);
+    }
+    bool FreshDesktopDelete(bool focused,bool down){
+        if(!shellKeys||selected.Count==0||!focused){shellKeys=false;return false;}
+        bool pressed=down&&!deleteHeld;
+        deleteHeld=down;
+        return pressed;
+    }
     Pt? origin;
     Pt lastPointer;
     HashSet<string>? previousSelection;
@@ -38,6 +56,7 @@ internal sealed partial class Manager {
         if(value?selected.Add(path):selected.Remove(path))icon.Mark(value);
     }
     void ClearSelection(){
+        shellKeys=false;
         foreach(var path in selected)
             if(loose.TryGetValue(path,out var icon))icon.Mark(false);
         selected.Clear();
@@ -51,6 +70,7 @@ internal sealed partial class Manager {
     bool PressIcon(string path,ModifierKeys keys){
         SelectPane(null);
         EndSelection(true);
+        shellKeys=false;
         if((keys&ModifierKeys.Control)!=0)SetSelected(path,!selected.Contains(path));
         else if((keys&ModifierKeys.Shift)!=0)SetSelected(path,true);
         else if(!selected.Contains(path))SelectOnly(path);
@@ -67,16 +87,19 @@ internal sealed partial class Manager {
         bool down=PrimaryPressed(),wasDown=primaryDown;
         primaryDown=down;
         if(!Complete||!Available||loose.Count==0){StopSelection();return;}
+        if(Deleting||ShellMenu.Showing)return;
         if(draggingItem||Mouse.Captured!=null||layerRetry.IsEnabled){
             EndSelection(true);return;
         }
-        bool escape=(origin!=null||selected.Count>0)&&Down(0x1B);
+        bool escape=(origin!=null||selected.Count>0)&&Down(0x1B)&&
+            (origin!=null||DesktopHasFocus()||loose.Values.Any(icon=>icon.IsActive));
         if(!escape)escapeHeld=false;
         if(escape&&!escapeHeld){
             escapeHeld=true;
             if(origin!=null)EndSelection(true);else ClearSelection();
             return;
         }
+        if(origin==null&&!down)SampleDesktopDelete();
         if(origin==null&&(!down||wasDown))return;
         if(!Native.GetCursorPos(out var p)){EndSelection(true);return;}
         if(origin==null){
@@ -122,7 +145,7 @@ internal sealed partial class Manager {
         foreach(var c in candidates)SetSelected(c.path,InSelection(previousSelection!.Contains(c.path),
             rect.IntersectsWith(c.bounds),selectionKeys));
     }
-    void EndSelection(bool cancel){
+    void EndSelection(bool cancel,bool? desktopFocus=null){
         if(origin==null)return;
         origin=null;
         frame?.Close();frame=null;
@@ -132,6 +155,9 @@ internal sealed partial class Manager {
             foreach(var path in previousSelection)SetSelected(path,true);
         }
         previousSelection=null;
+        // Esc restores a previous selection as well as its keyboard behavior.
+        shellKeys=selected.Count!=0&&(desktopFocus??DesktopHasFocus());
+        deleteHeld=shellKeys&&Down(0x2E);
     }
     // Exercise the same drag and selection state on live icon HWNDs without
     // sending mouse input or executing any verb from the Shell menu.
@@ -223,7 +249,7 @@ internal sealed partial class Manager {
             if(!loose.TryGetValue(path,out var icon)||icon.Placed is not DesktopGlyph glyph)continue;
             dropped[path]=new System.Drawing.Point(point.X+glyph.X-start.X,point.Y+glyph.Y-start.Y);
         }
-        dropOrder.Clear();dropOrder[anchor]=2;
+        PrioritizeDrop(anchor,paths);
         SyncVirtual();
     }
 }

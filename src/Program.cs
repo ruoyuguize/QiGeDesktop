@@ -255,7 +255,8 @@ internal sealed partial class Manager: IDisposable {
     }
     void Watch(){
         if(Paused||Preview)return;
-        var dirs=Config.Tiles.Where(t=>t.Mapped).Select(t=>t.Folder).Concat(Files.Roots())
+        var roots=Files.Roots();
+        var dirs=Config.Tiles.Where(t=>t.Mapped).Select(t=>t.Folder).Concat(roots)
             .Concat(Config.Tiles.Where(t=>!t.Mapped).SelectMany(t=>t.Paths)
                 .Where(Platform.Absolute).Select(p=>Path.GetDirectoryName(p)??"").Distinct(StringComparer.OrdinalIgnoreCase).Take(128))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -265,53 +266,70 @@ internal sealed partial class Manager: IDisposable {
             if(!Directory.Exists(path))continue;
             try{
                 var w=new FileSystemWatcher(path){NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName|NotifyFilters.LastWrite|NotifyFilters.Size};
-                w.Changed+=(s,e)=>{if(Files.Shortcut(e.FullPath)||Config.DesktopSort is "modified" or "size")Notify(s,e);};
-                w.Created+=Notify;w.Deleted+=Notify;w.Renamed+=Notify;
+                bool desktop=roots.Contains(path,StringComparer.OrdinalIgnoreCase);
+                void Notify(object? sender,FileSystemEventArgs e){
+                    Application.Current?.Dispatcher.InvokeAsync(()=>{
+                        if(quitting||Paused||!watchers.Contains(w))return;
+                        NotifyFolder(path,e,desktop);
+                    });
+                }
+                w.Changed+=Notify;w.Created+=Notify;w.Deleted+=Notify;w.Renamed+=Notify;
                 w.Error+=(_,_)=>Application.Current?.Dispatcher.InvokeAsync(()=>{CancelWarmup();QueueSync();});
                 w.EnableRaisingEvents=true;watchers.Add(w);
             }catch(IOException){}catch(ArgumentException){}catch(UnauthorizedAccessException){}
         }
     }
-    void StopWatch(){foreach(var w in watchers)w.Dispose();watchers.Clear();refresh.Stop();folderChanges.Clear();incoming.Clear();}
+    void StopWatch(){foreach(var w in watchers)w.Dispose();watchers.Clear();refresh.Stop();syncDesktop=false;folderChanges.Clear();incoming.Clear();}
     readonly HashSet<Tile> folderChanges=new();
-    void Notify(object sender,FileSystemEventArgs e){
-        Application.Current?.Dispatcher.InvokeAsync(()=>{
-            if(quitting||Paused||!watchers.Contains((FileSystemWatcher)sender))return;
-            var previous=(e as RenamedEventArgs)?.OldFullPath;
-            bool desktop=TileFiles.AtDesktop(e.FullPath,Files.Roots());
-            if(e.ChangeType==WatcherChangeTypes.Changed&&!Files.Shortcut(e.FullPath)){
-                if(desktop&&Available&&Config.DesktopSort is "modified" or "size"){
-                    CancelWarmup();QueueSync();
-                }
-                return;
+    internal void NotifyFolder(string directory,FileSystemEventArgs e,bool desktop){
+        var previous=(e as RenamedEventArgs)?.OldFullPath;
+        bool metadata=e.ChangeType==WatcherChangeTypes.Changed&&!Files.Shortcut(e.FullPath);
+        bool relevant=false;
+        foreach(var t in Config.Tiles){
+            if(metadata&&t.Sort!=3)continue;
+            if(t.Mapped?Profile.Eq(t.Folder,directory):
+               t.Paths.Any(p=>Profile.Eq(p,e.FullPath)||previous!=null&&Profile.Eq(p,previous))){
+                folderChanges.Add(t);relevant=true;
             }
-            bool relevant=false;
-            foreach(var t in Config.Tiles){
-                if(t.Mapped?Profile.Eq(t.Folder,((FileSystemWatcher)sender).Path):
-                   t.Paths.Any(p=>Profile.Eq(p,e.FullPath)||previous!=null&&Profile.Eq(p,previous))){
-                    folderChanges.Add(t);relevant=true;
-                }
-            }
-            if(!desktop&&!relevant)return;
-            Files.InvalidateIcon(e.FullPath);
-            if(desktop)CancelWarmup();
-            if(desktop&&loose.TryGetValue(e.FullPath,out var current))current.ReloadIcon();
-            if(desktop&&parked.TryGetValue(e.FullPath,out var hidden))hidden.ReloadIcon();
-            if(previous!=null)Files.InvalidateIcon(previous);
-            if(e is RenamedEventArgs rename&&Config.RenameReference(rename.OldFullPath,rename.FullPath))Changed();
-            if(e.ChangeType==WatcherChangeTypes.Created&&Config.SortNewDesktop&&desktop&&Profile.ReplacementSource(e.FullPath)==null)
+        }
+        if(metadata){
+            // A save changes the order inside a modified-time tile independently
+            // of desktop sorting. Leave the desktop snapshot and icon cache alone.
+            bool reorder=desktop&&Available&&Config.DesktopSort is "modified" or "size";
+            if(reorder)CancelWarmup();
+            if(reorder||relevant)QueueSync(reorder);
+            return;
+        }
+        if(!desktop&&!relevant)return;
+        Files.InvalidateIcon(e.FullPath);
+        if(desktop)CancelWarmup();
+        if(desktop&&loose.TryGetValue(e.FullPath,out var current))current.ReloadIcon();
+        if(desktop&&parked.TryGetValue(e.FullPath,out var hidden))hidden.ReloadIcon();
+        if(previous!=null)Files.InvalidateIcon(previous);
+        if(previous!=null&&Config.RenameReference(previous,e.FullPath))Changed();
+        if(desktop&&Config.SortNewDesktop){
+            // Follow only pending creations through a rename chain. A shell
+            // shortcut backup (~RFxxxxxx.TMP) leaves the stable name pending.
+            if(e.ChangeType==WatcherChangeTypes.Deleted)incoming.Remove(e.FullPath);
+            else if(Profile.ReplacementSource(e.FullPath)==null&&
+                    (e.ChangeType==WatcherChangeTypes.Created||previous!=null&&incoming.Remove(previous)))
                 incoming.Add(e.FullPath);
-            QueueSync();
-        });
+        }
+        QueueSync();
     }
     readonly HashSet<string> incoming=new(StringComparer.OrdinalIgnoreCase);
-    void QueueSync(){
+    bool syncDesktop;
+    void QueueSync(bool desktop=true){
         if(quitting||Paused||Preview)return;
+        syncDesktop|=desktop;
+        if(!desktop&&refresh.IsEnabled)return;
         refresh.Stop();refresh.Start();
     }
     void SyncFolder(){
-        if(Windows.Any(w=>w.IsBusy)||draggingItem)return;
+        if(Deleting||Windows.Any(w=>w.IsBusy)||draggingItem)return;
         refresh.Stop();
+        bool full=syncDesktop;
+        syncDesktop=false;
         if(Config.SortNewDesktop&&incoming.Count!=0){
             try{
                 var old=Config.Tiles.Count;
@@ -327,7 +345,7 @@ internal sealed partial class Manager: IDisposable {
         incoming.Clear();
         foreach(var w in Windows)if(folderChanges.Contains(w.Tile))w.Refresh();
         folderChanges.Clear();
-        SyncVirtual();Settings?.RefreshCounts();
+        if(full){SyncVirtual();Settings?.RefreshCounts();}
     }
     readonly List<nint> band=new();
     bool layering;
@@ -359,6 +377,7 @@ internal sealed partial class Manager: IDisposable {
         }finally{layering=false;}
     }
     void Poll(){
+        if(Deleting)return;
         if(exit?.WaitOne(0)==true){Quit();return;}
         if(wake?.WaitOne(0)==true)ShowSettings();
         if(++pollCount%4==0){
@@ -378,6 +397,7 @@ internal sealed partial class Manager: IDisposable {
         Layer();
     }
     internal void Toggle(){
+        if(Deleting)return;
         if(Paused){ShowSettings();return;}
         if(!Hidden&&!RestoreIcons())return;
         FinishStartup();Hidden=!Hidden;
@@ -413,11 +433,11 @@ internal sealed partial class Manager: IDisposable {
     internal void Create(bool mapped){
         if(mapped){
 #if NETFRAMEWORK
-            using var dialog=new Forms.FolderBrowserDialog{Description="选择只读映射目录",ShowNewFolderButton=false};
+            using var dialog=new Forms.FolderBrowserDialog{Description="选择映射文件夹（删除会影响原文件）",ShowNewFolderButton=false};
             if(dialog.ShowDialog()!=Forms.DialogResult.OK)return;
             var d=dialog.SelectedPath;
 #else
-            var dialog=new Microsoft.Win32.OpenFolderDialog{Title="选择只读映射目录"};
+            var dialog=new Microsoft.Win32.OpenFolderDialog{Title="选择映射文件夹（删除会影响原文件）"};
             if(dialog.ShowDialog()!=true)return;
             var d=dialog.FolderName;
 #endif

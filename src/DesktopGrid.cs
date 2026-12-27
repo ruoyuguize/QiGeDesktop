@@ -30,13 +30,15 @@ internal sealed partial class Manager {
     // first and give the rest of the group nearby free slots in visual order.
     readonly Dictionary<string,int> dropOrder=new(StringComparer.OrdinalIgnoreCase);
     void ClearDrops(){dropped.Clear();dropOrder.Clear();}
-    void QueueDrop(string anchor,string[] paths,Native.Pt cursor){
+    void PrioritizeDrop(string anchor,string[] paths){
         dropOrder.Clear();
         dropOrder[anchor]=2;
-        foreach(string path in paths){
+        foreach(string path in paths)
             if(!dropOrder.ContainsKey(path))dropOrder[path]=dropOrder.Count+2;
-            dropped[path]=new Point(cursor.X,cursor.Y);
-        }
+    }
+    void QueueDrop(string anchor,string[] paths,Native.Pt cursor){
+        PrioritizeDrop(anchor,paths);
+        foreach(string path in paths)dropped[path]=new Point(cursor.X,cursor.Y);
     }
     void DropOnDesktop(Tile? from,string path,Native.Pt cursor,string[]? selection=null){
         var paths=selection??new[]{path};

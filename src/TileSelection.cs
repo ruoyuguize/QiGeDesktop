@@ -7,7 +7,7 @@ internal sealed class IconCard:Border {
     static readonly Brush Fill=B("#28FFFFFF");
     internal IconCard(string path,UIElement content,double padding=0){
         Path=path;Child=content;Padding=new(padding);CornerRadius=new(7);
-        Background=Brushes.Transparent;
+        Background=Brushes.Transparent;Focusable=true;FocusVisualStyle=null;
         MouseEnter+=(_,_)=>Background=Fill;
         MouseLeave+=(_,_)=>Paint();
     }
@@ -78,11 +78,12 @@ internal sealed partial class TileWindow {
         overlay.Children.Add(band);Grid.SetRow(overlay,1);frame.Children.Add(overlay);
         // The ScrollViewer can handle bubbling mouse events on its own.
         // Only take blank space. Leave icons and scrollbar gestures alone.
+        surface.Focusable=true;surface.FocusVisualStyle=null;
         surface.PreviewMouseLeftButtonDown+=(_,e)=>{
             for(var v=e.OriginalSource as DependencyObject;v is Visual&&v!=surface;v=VisualTreeHelper.GetParent(v))
                 if(v is IconCard or ScrollBar)return;
             if(Mouse.Captured!=null)return;
-            Activate();Focus();
+            Activate();surface.Focus();
             if(!surface.CaptureMouse())return;
             BeginBand(e.GetPosition(surface),Keyboard.Modifiers);
             e.Handled=true;
@@ -99,6 +100,7 @@ internal sealed partial class TileWindow {
         surface.LostMouseCapture+=(_,_)=>EndBand(true);
         surface.IsVisibleChanged+=(_,_)=>{if(!surface.IsVisible)EndBand(true);};
         PreviewKeyDown+=(_,e)=>{
+            if(e.Key==Key.Delete){Manager.OnIconKey(this,e);return;}
             if(e.Key!=Key.Escape||editing||menu)return;
             if(bandBefore!=null)EndBand(true);
             else if(Mouse.Captured==null)ClearIcons();

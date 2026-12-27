@@ -611,11 +611,10 @@ internal sealed partial class Manager {
             e.Handled=true;
             var keys=SelectionKeys();
             collapse=pane!=null?pane.PressIcon(item,keys):PressIcon(path,keys);
+            var owner=Window.GetWindow(item);
+            owner?.Activate();item.Focus();
             if(!item.Marked)return;
             if(OpenOnClick(e.ClickCount,keys)){Native.Open(path);return;}
-            var owner=Window.GetWindow(item);
-            owner?.Activate();
-            if(pane!=null)pane.Focus();
             if(Native.GetCursorPos(out var p)&&item.CaptureMouse()){
                 press=p;source=owner;
                 if(source!=null)source.PreviewKeyDown+=Cancel;
@@ -665,8 +664,8 @@ internal sealed partial class Manager {
         var hit=Native.WindowFromPoint(p);
         return loose.Values.Any(i=>i.Hwnd==hit)||IsDesktopPoint(p);
     }
-    bool IsDesktopPoint(Native.Pt p){
-        var hwnd=Native.WindowFromPoint(p);
+    bool IsDesktopPoint(Native.Pt p)=>IsDesktopWindow(Native.WindowFromPoint(p));
+    bool IsDesktopWindow(nint hwnd){
         if(host==0||hwnd==0)return false;
         var root=Native.GetAncestor(hwnd,2);
         if(hwnd==host||root==host)return true;
@@ -719,6 +718,7 @@ internal sealed class LooseIcon:Window {
         name.HorizontalAlignment=HorizontalAlignment.Center;name.Background=B("#01000000");
         card=new IconCard(path,Stack(grid,name.Gap(2))){ToolTip=glyph.Name};
         manager.BindDrag(card,image,null);
+        PreviewKeyDown+=(_,e)=>manager.OnIconKey(this,e);
         card.MouseRightButtonUp+=(_,e)=>{
             e.Handled=true;
             ShellMenu.Show(this,manager.SelectionFor(path));
