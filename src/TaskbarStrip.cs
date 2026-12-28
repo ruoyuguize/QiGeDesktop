@@ -90,6 +90,7 @@ internal sealed class TaskbarStrip:IDisposable {
         if(opacity<=0||!Allowed(tray,bar,b)){
             Hide();return true;
         }
+        if(hwnd!=0&&!Native.IsWindow(hwnd))Dispose();
         if(hwnd==0){
             hwnd=Create(b);
             if(hwnd==0)return false;
@@ -98,14 +99,45 @@ internal sealed class TaskbarStrip:IDisposable {
             if(!Draw(b,horizontal,opacity)){Dispose();return false;}
             lastPaint=(horizontal,opacity);last=b;
         }
-        // Preserve the pair's z-order. Don't continuously swap two sibling
-        // strips or promote them above the shell's menus and pop-ups.
-        var previous=Native.GetWindow(tray,3);
-        if(Native.IsWindowVisible(hwnd)&&(previous==hwnd||
-            (previous==sibling&&sibling!=0&&Native.GetWindow(sibling,3)==hwnd)))return true;
-        if(previous==hwnd)previous=Native.GetWindow(hwnd,3);
-        if(!Native.SetWindowPos(hwnd,previous==0?-1:previous,b.L,b.T,b.W,b.H,0x0250)){Hide();return false;}
-        return true;
+        // Hidden input-method windows may reject SetWindowPos with ACCESS_DENIED.
+        // If an anchor disappears between lookup and placement, sample once more.
+        int error=0;
+        for(int attempt=0;attempt<2;attempt++){
+            var anchor=Anchor(tray,hwnd,sibling,Previous,Native.IsWindowVisible);
+            if(anchor==0||!Native.IsWindow(tray)){Hide();return false;}
+            if(anchor==hwnd||Native.SetWindowPos(hwnd,anchor,b.L,b.T,b.W,b.H,0x0250)){
+                positionError=null;
+                return true;
+            }
+            error=Marshal.GetLastWin32Error();
+            if(error!=5&&error!=1400)break;
+        }
+        if(positionError!=error){
+            positionError=error;
+            Store.Log(new System.ComponentModel.Win32Exception(error,
+                $"任务栏分隔线定位失败 SetWindowPos tray={tray} error={error}"));
+        }
+        Hide();return false;
+    }
+    int? positionError;
+    static nint Previous(nint window)=>Native.GetWindow(window,3); // GW_HWNDPREV
+    // Return this strip when the pair is already in place. Stop at the first
+    // visible window so a menu always stays above us. Only use HWND_TOPMOST
+    // when there is no visible window above the tray.
+    internal static nint Anchor(nint tray,nint strip,nint sibling,
+        Func<nint,nint> previous,Func<nint,bool> visible){
+        nint current=tray,first=0;
+        for(int i=0;i<256;i++){
+            current=previous(current);
+            if(current==0)return first!=0?first:-1;
+            if(current==tray)return 0;
+            if(!visible(current))continue;
+            if(current==strip)return strip;
+            if(first!=0)return first;
+            if(current!=sibling)return current;
+            first=current;
+        }
+        return first; // Bounded walk if the z-order is changing under us.
     }
     static int Premultiply(uint rgb,int a){
         int scaled(int shift)=>(int)((rgb>>shift)&255)*a/255;

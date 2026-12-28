@@ -10,6 +10,7 @@
 /.QiGeDesktop/
 /.QiGeDesktop-Preview-*/
 /.QiGeDesktop-Backups/
+audio.json*
 taskbar.json*
 taskbar-engine.txt*
 taskbar-lift-*.txt*

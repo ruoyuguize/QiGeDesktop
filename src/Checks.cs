@@ -343,7 +343,7 @@ internal static class Checks {
         manager.Config=Store.Load();
         window.Width=window.MinWidth;window.Height=window.MinHeight;
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        for(int page=0;page<=Settings.TaskbarPage;page++){
+        for(int page=0;page<=Settings.AudioPage;page++){
             window.Go(page,page==Settings.StylePage?manager.Config.Tiles[0]:null);
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             var content=(FrameworkElement)window.Content;
@@ -366,6 +366,51 @@ internal static class Checks {
                     "最小宽度下预设色块均为正方形");
             }
             if(page==Settings.TaskbarPage)TaskbarChecks.SettingsPage(window,manager,output,expect);
+            if(page==Settings.AudioPage){
+                var selectors=Children<ComboBox>(content).ToArray();
+                expect(selectors.Length==6&&selectors.All(c=>c.SelectedIndex>=0&&c.ActualWidth>=140),
+                    "音频页默认三组，播放和录音选择框在小窗口可用");
+                var buttons=Children<Button>(content).ToArray();
+                expect(buttons.Count(b=>AutomationProperties.GetName(b)?.StartsWith("切换到")==true&&!b.IsEnabled)==3,
+                    "预览模式下不允许切换系统音频");
+                expect(buttons.Count(b=>AutomationProperties.GetName(b)?.StartsWith("删除方案 · ")==true)==3,
+                    "每个音频方案提供删除操作");
+                var original=manager.Audio.Options;
+                buttons.Single(b=>AutomationProperties.GetName(b)=="添加方案").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                expect(manager.Audio.Options.Presets.Length==4&&Children<ComboBox>(content).Count()==8,
+                    "音频页底部添加按钮创建空白组");
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                window.UpdateLayout();
+                var viewport=Children<ScrollViewer>(window).First(v=>v.Content is StackPanel stack&&
+                    Children<Button>(stack).Any(b=>AutomationProperties.GetName(b)=="添加方案"));
+                expect(viewport.VerticalOffset>0&&viewport.ScrollableHeight-viewport.VerticalOffset<2,
+                    "新增后滚动到底部显示新音频方案");
+                SavePicture(content,Path.Combine(output,"audio-add.png"));
+                var editor=window.AudioEditor(3);
+                try{
+                    editor.Show();
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    var saveKey=Children<Button>(editor).Single(b=>b.Content as string=="保存");
+                    var picker=Children<ComboBox>(editor).Single();
+                    picker.SelectedItem="F8";
+                    var ctrl=Children<Button>(editor).Single(b=>b.Content as string=="Ctrl");
+                    ctrl.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    editor.UpdateLayout();
+                    SavePicture((FrameworkElement)editor.Content,Path.Combine(output,"audio-keys.png"));
+                    expect(saveKey.IsEnabled,"手动选择自定义快捷键可保存");
+                    var alt=Children<Button>(editor).Single(b=>b.Content as string=="Alt");
+                    alt.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    picker.SelectedItem="←";
+                    expect(!saveKey.IsEnabled,"与其他方案冲突时禁止保存");
+                    picker.SelectedItem="Z";
+                    expect(!saveKey.IsEnabled,"与临时隐藏格子的快捷键冲突时禁止保存");
+                    picker.SelectedItem="F8";
+                    saveKey.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    expect(manager.Audio.Options.Presets.Last().Key=="Ctrl+Alt+F8"&&manager.Audio.Recording==null,
+                        "快捷键编辑保存后结束按键录入");
+                }finally{if(editor.IsVisible)editor.Close();manager.Audio.Configure(original);window.RefreshAudio();}
+            }
             if(page!=2)continue;
             var fields=Children<ComboBox>(content).ToDictionary(AutomationProperties.GetName);
             var close=fields["收起延时"];var open=fields["悬停展开"];
@@ -490,7 +535,7 @@ internal static class Checks {
         TileFiles.LegacyRoot=Path.Combine(work,"旧格子");
         if(Environment.GetCommandLineArgs().Contains(ProbeSwitch))return NativePopupChild(app,output,work);
         var log=Path.Combine(output,"verification.txt");
-        File.WriteAllText(log,"栖格桌面 0.5.9    "+DateTime.Now+"\n");
+        File.WriteAllText(log,"栖格桌面 0.5.12    "+DateTime.Now+"\n");
         int failures=0;
         void Report(string line)=>File.AppendAllText(log,line+Environment.NewLine);
         void Expect(bool success,string name){Report((success?"PASS ":"FAIL ")+name);if(!success)failures++;}
@@ -503,6 +548,7 @@ internal static class Checks {
                 !Manager.DeleteKey(Key.Back,ModifierKeys.None,false),"Delete 忽略重复按键、组合键及退格键");
             TileAlignment.Checks(Expect);
             TaskbarChecks.Configuration(work,Expect);
+            AudioChecks.Run(Expect);
             Expect(new[]{"NativeFolderView","ShellPane","NativeViewChecks"}.All(name=>typeof(Manager).Assembly.GetType("QiGe."+name)==null),
                 "格内仅使用栖格卡片和排序逻辑，不加载独立资源管理器视图");
             GridChecks(Expect);
@@ -584,7 +630,7 @@ internal static class Checks {
             await IconLabelChecks.Run(work,output,Expect);
             await TileWindow.CheckItemEditor(work,output,Expect);
             var settings=new Settings(manager);settings.Show();await Task.Delay(300);
-            for(int i=0;i<=Settings.TaskbarPage;i++){settings.Go(i);await Task.Delay(70);SavePicture((FrameworkElement)settings.Content,Path.Combine(output,"settings-"+i+".png"));}
+            for(int i=0;i<=Settings.AudioPage;i++){settings.Go(i);await Task.Delay(70);SavePicture((FrameworkElement)settings.Content,Path.Combine(output,"settings-"+i+".png"));}
             await SettingsChecks(settings,manager,output,Expect);
             var chosen=manager.Config.Tiles[1];settings.Go(Settings.StylePage,chosen);settings.UpdateLayout();
             var sliders=Children<Slider>(settings).ToArray();

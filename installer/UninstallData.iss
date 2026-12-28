@@ -82,7 +82,7 @@ function IsStoredFile(Name: String): Boolean;
 var S: String;
 begin
   S := Lowercase(Name);
-  Result := (S = 'layout.json') or (S = 'layout.json.bak') or (S = 'taskbar.json') or
+  Result := (S = 'layout.json') or (S = 'layout.json.bak') or (S = 'taskbar.json') or (S = 'audio.json') or
     (S = 'before-sort.json') or (S = 'before-sort.json.bak') or (S = 'error.log') or
     (S = 'taskbar-engine.txt');
   if Result then Exit;
@@ -93,6 +93,7 @@ begin
     Exit;
   end;
   if Pos('layout.json.', S) = 1 then Delete(S, 1, Length('layout.json.'))
+  else if Pos('audio.json.', S) = 1 then Delete(S, 1, Length('audio.json.'))
   else if Pos('taskbar.json.', S) = 1 then Delete(S, 1, Length('taskbar.json.'))
   else if Pos('taskbar-engine.txt.', S) = 1 then Delete(S, 1, Length('taskbar-engine.txt.'))
   else if Pos('before-sort.json.', S) = 1 then Delete(S, 1, Length('before-sort.json.'))

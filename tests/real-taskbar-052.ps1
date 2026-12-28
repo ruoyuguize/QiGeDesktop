@@ -281,8 +281,8 @@ function Invoke-QiGeChange([type]$Type,[int]$Index) {
 try {
     $initial=Measure-QiGeStep 'bottom-baseline' $(if ($Apply) {0} else {-1})
     if ($Apply) {
-        if ($version -notin '0.5.2.0','0.5.3.0','0.5.4.0','0.5.5.0','0.5.6.0','0.5.7.0','0.5.8.0','0.5.9.0' -or -not $height -or -not $position.GetMethod('ApplyAsync',$flags) -or -not $height.GetMethod('ApplyAsync',$flags)) {
-            throw 'Apply requires 0.5.2 through 0.5.9 with taskbar position and height support.'
+        if ($version -notin '0.5.2.0','0.5.3.0','0.5.4.0','0.5.5.0','0.5.6.0','0.5.7.0','0.5.8.0','0.5.9.0','0.5.10.0','0.5.11.0','0.5.12.0' -or -not $height -or -not $position.GetMethod('ApplyAsync',$flags) -or -not $height.GetMethod('ApplyAsync',$flags)) {
+            throw 'Apply requires 0.5.2 through 0.5.12 with taskbar position and height support.'
         }
         if (-not $initial.Passed) {throw 'Preflight failed. Check initial position, visible QiGe windows and monitors. Nothing changed.'}
         $original=$initial.Height.Index

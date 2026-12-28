@@ -17,11 +17,11 @@ $testUser=Join-Path $dir '测试用户'
 $dataDirs=@("$testUser\.QiGeDesktop","$testUser\Local\QiGeDesktop")
 $marker=Join-Path $dataDirs[0] 'restore-icons.pending'
 $token=[guid]::NewGuid().ToString('N')
-$owned=@('layout.json','layout.json.bak','before-sort.json','before-sort.json.bak','error.log','taskbar.json',"taskbar.json.$token.tmp",
+$owned=@('layout.json','layout.json.bak','before-sort.json','before-sort.json.bak','error.log','taskbar.json',"taskbar.json.$token.tmp",'audio.json',"audio.json.$token.tmp",
          'taskbar-engine.txt',"taskbar-engine.txt.$token.tmp",
          'layout.json.damaged-20261225-153045123',"layout.json.$token.tmp","before-sort.json.$token.tmp")
 $keep=@('我的笔记.txt','导出布局.json','layout.json.bak.old','layout.json.damaged-20261225-15304512X',
-        "layout.json.$($token.Substring(1))z.tmp",'before-sort.json.mine.tmp','error.log.bak',
+        "layout.json.$($token.Substring(1))z.tmp",'before-sort.json.mine.tmp','audio.json.mine.tmp','error.log.bak',
         '子目录\layout.json','子目录\before-sort.json','子目录\error.log')
 $original=Join-Path $testUser '栖格文件\旧分组\原件.txt'
 $component=Join-Path $dataDirs[0] 'Taskbar\2026.4-x64'

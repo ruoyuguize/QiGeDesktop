@@ -22,7 +22,7 @@ internal static class Native {
     [DllImport("user32.dll",SetLastError=true)] internal static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int w,int h,uint flags);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] internal static extern nint FindWindowEx(nint parent,nint child,string? name,string? title);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(nint hwnd,StringBuilder s,int n);
-    [DllImport("user32.dll")] internal static extern bool RegisterHotKey(nint hwnd,int id,uint mod,uint vk);
+    [DllImport("user32.dll",SetLastError=true)] internal static extern bool RegisterHotKey(nint hwnd,int id,uint mod,uint vk);
     [DllImport("user32.dll")] internal static extern bool UnregisterHotKey(nint hwnd,int id);
     [DllImport("user32.dll")] internal static extern uint GetDpiForWindow(nint hwnd);
     [DllImport("user32.dll")] internal static extern nint GetShellWindow();

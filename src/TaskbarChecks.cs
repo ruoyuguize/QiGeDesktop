@@ -89,6 +89,20 @@ internal static class TaskbarChecks {
             Enumerable.Range(0,17).All(i=>stops[i].Color.A==TaskbarStrip.Alpha((16-i)/16d,80))&&
             Enumerable.Range(0,8).All(i=>stops[i].Color.A<stops[i+1].Color.A),
             "实际分隔线和设置预览使用相同对称渐隐，端点完全透明");
+        // Handles in ascending z-order. A chain of hidden IME windows above
+        // the tray must not become the insertion point for either line.
+        nint Next(nint h)=>h==14?0:h+1;
+        expect(TaskbarStrip.Anchor(1,15,16,Next,h=>h>=11)==11,
+            "分隔线跳过九个隐藏窗口，停在第一个可见窗口下方");
+        expect(TaskbarStrip.Anchor(1,13,11,Next,h=>h==11||h==13)==13&&
+               TaskbarStrip.Anchor(1,11,13,Next,h=>h==11||h==13)==11,
+            "两条分隔线间出现隐藏窗口时保持顺序");
+        expect(TaskbarStrip.Anchor(1,13,11,Next,h=>h>=11)==11&&
+               TaskbarStrip.Anchor(1,11,13,Next,h=>h==12||h==13)==12,
+            "菜单插入两条线之间或分隔线重新显示时保留菜单层级");
+        expect(TaskbarStrip.Anchor(1,15,0,Next,h=>false)==-1&&
+               TaskbarStrip.Anchor(1,15,0,h=>2,h=>false)==0,
+            "仅在没有可见前窗时置顶，窗口链异常时有限退出");
         expect(TaskbarStrip.VerifyRendering(),"隐藏原生分隔线绘制双向 32 位透明图，具备点击穿透、免激活与工具窗口样式");
         expect(TaskbarSession.State("clear")==2&&TaskbarSession.State("normal")==0&&
             !TaskbarSession.Valid(0,out _)&&!TaskbarSession.Valid(Native.GetShellWindow(),out _),

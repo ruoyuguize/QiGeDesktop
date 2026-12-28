@@ -216,6 +216,15 @@ internal static class Store {
             else File.Move(temp,path);
         } finally {if(File.Exists(temp))File.Delete(temp);}
     }
+    internal static void WriteText(string path,string data){
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{
+            File.WriteAllText(temp,data,new UTF8Encoding(false));
+            if(File.Exists(path))File.Replace(temp,path,null,true);
+            else File.Move(temp,path);
+        }finally{if(File.Exists(temp))File.Delete(temp);}
+    }
     public static Profile Load(){
         if(!File.Exists(Config))return File.Exists(Config+".bak")?Read(Config+".bak"):Profile.New();
         try {return Read(Config);}

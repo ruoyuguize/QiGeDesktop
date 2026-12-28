@@ -144,6 +144,7 @@ internal sealed partial class Manager: IDisposable {
     internal string Status=>"桌面整理"+(Conflict?"已暂停，检测到腾讯桌面整理":Paused?"已暂停":Hidden?"已临时隐藏格子":"运行中，保留原生图标");
     readonly IconLease lease=new();
     internal readonly TaskbarController Taskbar;
+    internal readonly AudioController Audio;
     readonly EventWaitHandle? wake,exit;
     readonly List<FileSystemWatcher> watchers=new();
     readonly DispatcherTimer poll,refresh,save;
@@ -157,6 +158,7 @@ internal sealed partial class Manager: IDisposable {
         Preview=preview;wake=start;this.exit=exit;
         Taskbar=new TaskbarController(preview,lease,()=>Settings?.RefreshTaskbarStatus());
         Config=preview?Profile.New():Store.Load();
+        Audio=new AudioController(preview,()=>Settings?.RefreshAudio(),()=>Config.HotKey);
         poll=Timer(750,Poll);
         save=Timer(260,()=>Flush());
         refresh=Timer(550,SyncFolder);
@@ -172,9 +174,21 @@ internal sealed partial class Manager: IDisposable {
         var param=new HwndSourceParameters("QiGe 控制"){ParentWindow=new IntPtr(-3),Width=0,Height=0,WindowStyle=0};
         channel=new HwndSource(param);
         channel.AddHook((nint h,int msg,nint w,nint l,ref bool handled)=>{
-            if(msg==0x312&&w==87){Toggle();handled=true;}return IntPtr.Zero;
+            if(msg==0x312&&Audio.Recording is {} record){
+                // Own registered keys arrive here instead of WPF PreviewKeyDown.
+                // Let the editor report the conflict without triggering the action.
+                var key=AudioShortcut.FromMessage(l);
+                Application.Current.Dispatcher.BeginInvoke(new Action(()=>{
+                    if(Audio.Recording==record)record(key);
+                }));
+                handled=true;
+            }
+            else if(msg==0x312&&w==87){Toggle();handled=true;}
+            else if(msg==0x312&&Audio.Hotkey(w,l))handled=true;
+            return IntPtr.Zero;
         });
         RegisterKey();
+        Audio.Start(channel.Handle);
         if(!Preview)Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=DisplayChange;
         Rebuild();poll.Start();Taskbar.Start();
         if(openSettings||Paused||Config.Tiles.Count==0)ShowSettings();
@@ -182,6 +196,7 @@ internal sealed partial class Manager: IDisposable {
     internal void RegisterKey(){
         if(channel==null||Preview)return;
         Native.UnregisterHotKey(channel.Handle,87);
+        Audio.Bind();
         HotkeyOK=Native.RegisterHotKey(channel.Handle,87,0x4003,Config.HotKey[0]);
     }
     void DisplayChange(object? sender,EventArgs e)=>Application.Current.Dispatcher.InvokeAsync(()=>{
@@ -530,6 +545,7 @@ internal sealed partial class Manager: IDisposable {
     public void Dispose(){
         SaveLayout();quitting=true;poll.Stop();save.Stop();StopWatch();Taskbar.Dispose();lease.Dispose();
         if(!Preview)Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplayChange;
+        Audio.Dispose();
         if(channel!=null){Native.UnregisterHotKey(channel.Handle,87);channel.Dispose();}
         Flush();
     }

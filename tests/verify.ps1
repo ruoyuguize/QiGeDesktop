@@ -25,7 +25,7 @@ if($data -notmatch '(?m)^Shell = (\d+) Missing = 0\r?$'){throw '桌面项目缺�
 $shellCount=[int]$Matches[1]
 if($data -notmatch '(?m)^Tiles = (\d+) Visible = \1 OnScreen = \1\r?$'){throw '格子未全部显示在屏幕内'}
 $tiles=[int]$Matches[1]
-if((Get-Item -LiteralPath $exe).VersionInfo.FileVersionRaw.ToString() -in '0.5.1.0','0.5.2.0','0.5.3.0','0.5.4.0','0.5.5.0','0.5.6.0','0.5.7.0','0.5.8.0','0.5.9.0' -and
+if((Get-Item -LiteralPath $exe).VersionInfo.FileVersionRaw.ToString() -in '0.5.1.0','0.5.2.0','0.5.3.0','0.5.4.0','0.5.5.0','0.5.6.0','0.5.7.0','0.5.8.0','0.5.9.0','0.5.10.0','0.5.11.0','0.5.12.0' -and
     $data -notmatch '(?m)^NativeViews = 0 Contained = 0 Items = 0\r?$'){throw '检测到原生内容窗口，需检查格内交互回退'}
 if($data -notmatch "(?m)^ToolTiles = $tiles/$tiles\r?$"){throw '格子窗口未全部从 Alt+Tab 排除'}
 if($data -notmatch '(?m)^NativeDesktop = True DesktopReferences = (\d+) LooseVisible = 0\r?$'){throw '未使用原生桌面或仍有独立图标窗口'}

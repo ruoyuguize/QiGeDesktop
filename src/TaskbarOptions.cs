@@ -98,15 +98,7 @@ internal sealed class TaskbarOptions {
         options.Normalize();
         return options;
     }
-    internal static void Write(string path,string data){
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
-        try{
-            File.WriteAllText(temp,data,new UTF8Encoding(false));
-            if(File.Exists(path))File.Replace(temp,path,null,true);
-            else File.Move(temp,path);
-        }finally{if(File.Exists(temp))File.Delete(temp);}
-    }
+    internal static void Write(string path,string data)=>Store.WriteText(path,data);
     internal HashSet<string> IgnoreList()=>new(Ignore.Split(';','；',',','，','\n','\r').Select(s=>s.Trim()).Where(IsProcessName)
         .Concat(new[]{"栖格桌面.exe","wallpaper32.exe","wallpaper64.exe"}),StringComparer.OrdinalIgnoreCase);
     internal int Choice(int scene,string process,string title,string windowClass,bool active){

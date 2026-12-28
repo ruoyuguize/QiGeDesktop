@@ -52,7 +52,7 @@ internal sealed class TaskbarBand:IDisposable {
             new Native.RectI{T=a,B=b,L=n,R=n+thick};
         return (Line(before),Line(after));
     }
-    void Hide(){upper.Hide();lower.Hide();}
+    void Hide(){upper.Hide();lower.Hide();drawFailed=false;}
     internal void PreviewLines(bool canLift,bool protect,bool preventRedock){
         // The active scene is edited in place. Reuse the last measured group
         // while dragging instead of performing a UIA traversal per slider tick.
@@ -69,13 +69,13 @@ internal sealed class TaskbarBand:IDisposable {
         // Exposure controls painting only, never the native position.
         bool allow=canLift&&coverage==TaskbarCoverage.Clear&&TaskbarLift.Distance(tray,bar)>=0;
         raised=lift.Set(allow?TaskbarLift.Limit(bar,next.IconLift,scale):0,ref bar,protect,preventRedock);
-        if(coverage==TaskbarCoverage.Fullscreen||!TaskbarStrip.Exposed(tray,rect)){
+        if(coverage==TaskbarCoverage.Fullscreen||!TaskbarStrip.Exposed(tray,bar)){
             style=null;misses=0;Hide();
             return true;
         }
         style=next;
         if(!next.Line||next.LineOpacity==0){
-            Hide();misses=0;drawFailed=false;return true;
+            Hide();misses=0;return true;
         }
         if(group.HasValue)Paint();
         if(!reading&&(!previewOnly||!group.HasValue))ReadAsync();

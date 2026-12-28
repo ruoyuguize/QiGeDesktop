@@ -7,9 +7,9 @@ internal sealed partial class Settings : Window {
     readonly ScrollViewer pane;
     readonly TextBlock status=Txt("",12,Accent,true);
     readonly TextBlock heading=Txt("",24,Ink,true);
-    internal const int StylePage=6,TaskbarPage=7;
-    readonly string[] names={"桌面概览","格子与图标","壁纸交互","启动设置","查找文件","备份与恢复","格子外观","任务栏美化"};
-    readonly string[] icons={"\uE80F","\uECA5","\uE91B","\uE713","\uE721","\uE777","\uE790","\uE7F4"};
+    internal const int StylePage=6,TaskbarPage=7,AudioPage=8;
+    readonly string[] names={"桌面概览","格子与图标","壁纸交互","启动设置","查找文件","备份与恢复","格子外观","任务栏美化","音频切换"};
+    readonly string[] icons={"\uE80F","\uECA5","\uE91B","\uE713","\uE721","\uE777","\uE790","\uE7F4","\uE767"};
     Tile? styling;
     int page;
     bool shortWindow;
@@ -24,7 +24,7 @@ internal sealed partial class Settings : Window {
         var logo=new Image {Source=BitmapDecoder.Create(new Uri("pack://application:,,,/qige.ico"),BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames.OrderByDescending(f=>f.PixelWidth).First(),Width=40,Height=40};
         RenderOptions.SetBitmapScalingMode(logo,BitmapScalingMode.HighQuality);
         var side=new DockPanel{LastChildFill=true,Width=194,Margin=new Thickness(0)};
-        var brand=Row(logo,Stack(Txt("栖格桌面",18,Ink,true),Txt("0.5.9",11.5,Muted)).Gap(left:12)).Gap(24,22,22);
+        var brand=Row(logo,Stack(Txt("栖格桌面",18,Ink,true),Txt("0.5.12",11.5,Muted)).Gap(left:12)).Gap(24,22,22);
         DockPanel.SetDock(brand,Dock.Top);side.Children.Add(brand);
         var close=Btn("退出并还原桌面",m.Quit).Gap(bottom:20,left:15,right:15);
         close.HorizontalContentAlignment=HorizontalAlignment.Center;
@@ -55,11 +55,12 @@ internal sealed partial class Settings : Window {
         };
         content.Children.Add(pane);root.Children.Add(content);Content=root;
         DpiChanged+=(_,_)=>Dispatcher.BeginInvoke(()=>updatePreview?.Invoke());
+        Activated+=(_,_)=>{if(page==AudioPage)m.Audio.Refresh();};
         Closed+=(_,_)=>search?.Cancel();
         Go(0);
     }
     void LayoutNavigation(){
-        double padding=shortWindow?6:12;
+        double padding=shortWindow?5:10;
         foreach(Button item in nav.Children){
             item.Padding=M(14,padding,8,padding);
             item.Gap(bottom:shortWindow?3:6,left:12,right:12);
@@ -76,7 +77,7 @@ internal sealed partial class Settings : Window {
         styling=tile!=null&&C.Tiles.Contains(tile)?tile:null;
         updatePreview=null;taskbarStatus=null;
         search?.Cancel();page=idx;nav.Children.Clear();body.Children.Clear();
-        foreach(int i in new[]{0,1,StylePage,TaskbarPage,2,3,4,5}){
+        foreach(int i in new[]{0,1,StylePage,TaskbarPage,AudioPage,2,3,4,5}){
             int id=i;var active=i==page;
             var item=Btn("",()=>Go(id));
             System.Windows.Automation.AutomationProperties.SetName(item,names[i]);
@@ -88,7 +89,7 @@ internal sealed partial class Settings : Window {
         LayoutNavigation();
         heading.Text=names[idx];
         RefreshStatus();
-        switch(idx){case 0:Home();break;case 1:Groups();break;case 2:Interaction();break;case 3:SystemOptions();break;case 4:Find();break;case StylePage:Appearance();break;case TaskbarPage:TaskbarAppearance();break;default:Backup();break;}
+        switch(idx){case 0:Home();break;case 1:Groups();break;case 2:Interaction();break;case 3:SystemOptions();break;case 4:Find();break;case StylePage:Appearance();break;case TaskbarPage:TaskbarAppearance();break;case AudioPage:m.Audio.Refresh();AudioPageContent();break;default:Backup();break;}
         pane.ScrollToTop();
     }
     void Add(FrameworkElement el,double gap=12){body.Children.Add(el.Gap(bottom:gap));}
@@ -277,7 +278,17 @@ internal sealed partial class Settings : Window {
         ActionRow("悬停展开","鼠标悬停在标题栏上时生效。按住鼠标经过时不会展开。",
             Delay(C.OpenMs,new[]{0,60,100,150,300,500,800},ms=>{C.OpenMs=ms;m.Restyle();}));
         var keys=new[]{"G","H","J","K","U","Y",C.HotKey}.Distinct().ToArray();
-        ActionRow("临时隐藏全部格子","再次按下快捷键恢复。"+(m.HotkeyOK?"当前快捷键可用。":"注册未生效，请改用其他组合。"),Choice(keys.Select(s=>"Ctrl + Alt + "+s).ToArray(),Array.IndexOf(keys,C.HotKey),i=>{C.HotKey=keys[i];m.RegisterKey();m.Changed();Reload();}));
+        ActionRow("临时隐藏全部格子","再次按下快捷键恢复。"+(m.HotkeyOK?"当前快捷键可用。":"注册未生效，请改用其他组合。"),Choice(keys.Select(s=>"Ctrl + Alt + "+s).ToArray(),Array.IndexOf(keys,C.HotKey),i=>{
+            var original=C.HotKey;
+            int index=AudioBindings.Owner(m.Audio.Options,AudioShortcut.Hide(keys[i]));
+            if(index>=0){Warn($"该快捷键已分配给音频方案“{m.Audio.Options.Presets[index].Name}”。");Reload();return;}
+            C.HotKey=keys[i];m.RegisterKey();
+            if(!m.Preview&&!m.HotkeyOK){
+                C.HotKey=original;m.RegisterKey();
+                Warn("无法注册该快捷键，请换一个组合。");
+            }else m.Changed();
+            Reload();
+        }));
         ActionRow("Windows 原生桌面","格子以外由 Windows 管理。点击、框选、复制与粘贴沿用系统行为。",Btn(m.Hidden?"显示全部":"临时隐藏",m.Toggle));
         Add(Txt("收起格子后，可以在原内容区域直接操作交互壁纸。",12,Muted));
     }
@@ -363,6 +374,6 @@ internal sealed partial class Settings : Window {
         ActionRow("临时切换桌面","临时隐藏格子，再次点击可恢复。",Btn(m.Hidden?"显示格子":"临时隐藏",m.Toggle));
         ActionRow("本地配置文件","布局与恢复信息仅保存在本机。",Btn("打开目录",()=>{Directory.CreateDirectory(Store.Dir);Native.Open(Store.Dir);}));
         if(Directory.Exists(TileFiles.LegacyRoot))ActionRow("旧版格子文件","0.2 版收纳的文件保留在原位置。",Btn("打开目录",()=>Native.Open(TileFiles.LegacyRoot)));
-        Add(Txt("栖格桌面 0.5.9    Windows x64",13,Muted));
+        Add(Txt("栖格桌面 0.5.12    Windows x64",13,Muted));
     }
 }

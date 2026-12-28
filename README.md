@@ -1,8 +1,8 @@
 # 栖格桌面 · QiGe Desktop
 
-**Windows 11 x64 · 0.5.9**　把桌面文件、文件夹和快捷方式收到可折叠的格子里。格子外保留 Windows 原生桌面的点击、框选、粘贴和排序。格子使用独立小窗口，为 Wallpaper Engine 留出可交互空间。
+**Windows 11 x64 · 0.5.12**　把桌面文件、文件夹和快捷方式收到可折叠的格子里。格子外保留 Windows 原生桌面的点击、框选、粘贴和排序。格子使用独立小窗口，为 Wallpaper Engine 留出可交互空间。
 
-**[下载 0.5.9 安装版或便携版](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.5.9)**　·　[使用与恢复](docs/USAGE.md)　·　[换电脑接手](docs/HANDOFF.md)　·　[版本记录](CHANGELOG.md)
+**[下载 0.5.12 安装版或便携版](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.5.12)**　·　[使用与恢复](docs/USAGE.md)　·　[换电脑接手](docs/HANDOFF.md)　·　[版本记录](CHANGELOG.md)
 
 ## 开始使用
 
@@ -11,7 +11,19 @@
 3. 右键格子标题或格内空白处进入设置中心或退出。平时不显示任务栏和托盘图标。按 `Ctrl + Alt + G` 可临时隐藏或显示格子。开机自启可在“启动设置”中管理。
 4. 先拿临时文件试用。**从桌面根目录拖入普通格子会移动原件**，拖回桌面可取出。右键图标使用 Windows 文件菜单，删除操作会影响真实文件。
 
-**升级与数据。** 0.4.20 精简安装版可以原目录覆盖升级。安装前导出布局，另存原件和任务栏偏好。0.5.9 正式安装版与便携版共用 `%USERPROFILE%\.QiGeDesktop`。旧预览版的 `%USERPROFILE%\.QiGeDesktop-Preview-050` 另行保留，不自动导入。更换盘符、旧完整运行库版升级和预览布局迁移详见[安装和搜索](docs/USAGE.md#安装和搜索)。
+**升级与数据。** 0.4.20 精简安装版可以原目录覆盖升级。安装前导出布局，另存原件、任务栏和音频偏好。0.5.12 正式安装版与便携版共用 `%USERPROFILE%\.QiGeDesktop`。旧预览版的 `%USERPROFILE%\.QiGeDesktop-Preview-050` 另行保留，不自动导入。更换盘符、旧完整运行库版升级和预览布局迁移详见[安装和搜索](docs/USAGE.md#安装和搜索)。
+
+## 音频切换
+
+在「设置中心 → 音频切换」为每个方案选择扬声器和麦克风。新安装提供三组空方案。可以用 `Ctrl + Alt + ←` 切到耳机，`Ctrl + Alt + →` 切到音箱，`Ctrl + Alt + ↑` 切到显示器。选好设备后，对应的全局快捷键才会生效。
+
+- **单独或成对切换**　切换时同步更新 Windows 默认设备和通信设备。要只换扬声器，就把麦克风设为「保持不变」。
+- **自定义快捷键**　点击快捷键即可录入或手动组合。栖格检查其他方案、隐藏格子快捷键和 Windows 已注册的全局快捷键。保存失败时保留原组合。
+- **添加和删除**　点击底部的「添加方案」创建新组。点击垃圾桶并确认后释放该组快捷键，当前音频设备保持不变。
+
+快捷键与音频方案的交互参考了 [SoundSwitch](https://github.com/Belphemur/SoundSwitch)。栖格通过 Windows 音频接口切换设备，使用时无需安装 SoundSwitch。[查看设置细节与兼容性说明](docs/USAGE.md#音频切换)
+
+![自定义音频快捷键，可直接按键或手动选择修饰键和主键](docs/images/audio-keys.png)
 
 ## 任务栏美化
 
@@ -23,7 +35,7 @@
 
 ## 关于项目
 
-栖格的分组和收起方式参考了腾讯桌面整理。本项目独立开发，与腾讯和 Wallpaper Engine 官方均无隶属关系。请在 [Issues](https://github.com/ruoyuguize/QiGeDesktop/issues) 反馈可复现的操作和系统版本，并隐去个人路径、文件名和私人桌面内容。以下格子截图为旧版演示，当前界面以 0.5.9 为准。
+栖格的分组和收起方式参考了腾讯桌面整理。本项目独立开发，与腾讯和 Wallpaper Engine 官方均无隶属关系。请在 [Issues](https://github.com/ruoyuguize/QiGeDesktop/issues) 反馈可复现的操作和系统版本，并隐去个人路径、文件名和私人桌面内容。以下格子截图为旧版演示，当前界面以 0.5.12 为准。
 
 ![栖格桌面的格子外观设置，支持单独调整颜色、毛玻璃、背景透明度和圆角](docs/images/appearance.png)
 

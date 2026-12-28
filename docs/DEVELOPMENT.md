@@ -2,7 +2,14 @@
 
 [返回项目首页](../README.md) · [新电脑接手](HANDOFF.md) · [使用说明](USAGE.md) · [测试与验收](TESTING.md)
 
-本文对应 0.5.9 正式发布。安装版和便携版使用相同的当前账户配置，早期预览版目录保留独立。运行主程序会读取真实布局和任务栏偏好。文件操作先在临时样本上验证。Wallpaper Engine 实机结果按[对照步骤](HOME-TEST.md)单独记录。
+本文对应 0.5.12 正式发布。安装版和便携版使用相同的当前账户配置，早期预览版目录保留独立。运行主程序会读取真实布局和任务栏偏好。文件操作先在临时样本上验证。Wallpaper Engine 实机结果按[对照步骤](HOME-TEST.md)单独记录。
+
+## 音频切换
+
+- [AudioSettings.cs](../src/AudioSettings.cs) 和 [AudioKeyEditor.cs](../src/AudioKeyEditor.cs) 负责方案增删、设备选择与快捷键录入。仅在编辑窗口激活时接收栖格已有的快捷键消息，避免录入时触发操作。
+- [AudioShortcut.cs](../src/AudioShortcut.cs) 检查冲突并管理全局注册。换键时先申请新组合，保存成功后释放旧组合。Windows 的全局注册检查不能覆盖其他应用内部的快捷键。
+- [AudioRouting.cs](../src/AudioRouting.cs) 读取本机 `audio.json`，迁移时保留用户配置过的第四组。[AudioController.cs](../src/AudioController.cs) 串行处理请求，[WindowsAudio.cs](../src/WindowsAudio.cs) 枚举活动端点。设置默认端点依赖未公开的 IPolicyConfig 接口，系统更新后应复测。切换后检查系统、多媒体和通信角色，失败时尝试逐项恢复。
+- [AudioChecks.cs](../src/AudioChecks.cs) 使用模拟设备与隔离配置。音频端点标识和个人设备名称不应随程序或源代码分发。
 
 ## 任务栏组件
 
@@ -61,9 +68,9 @@ g++.exe -dumpmachine
 | --- | --- |
 | `-CompileOnly` | 先编译原生组件，再编译 Release，输出到 `src/bin/Release/`。不执行发布与打包。 |
 | 不加参数 | 发布精简版至 `.build/compact/栖格桌面/`。 |
-| `-Installer` | 生成 `dist/栖格桌面-0.5.9-安装程序-x64.exe` 和 SHA-256 校验文件。仅支持精简版。 |
-| `-Zip` | 在仓库根目录生成精简便携包 `栖格桌面-0.5.9-win-x64.zip` 并输出 SHA-256。 |
-| `-FullRuntime -Stage -Zip` | 仅在需要自带 .NET 10 运行库的便携版时使用。发布至 `.build/stage/栖格桌面/`，在仓库根目录生成 `栖格桌面-0.5.9-win-x64-dotnet10.zip`。 |
+| `-Installer` | 生成 `dist/栖格桌面-0.5.12-安装程序-x64.exe` 和 SHA-256 校验文件。仅支持精简版。 |
+| `-Zip` | 在仓库根目录生成精简便携包 `栖格桌面-0.5.12-win-x64.zip` 并输出 SHA-256。 |
+| `-FullRuntime -Stage -Zip` | 仅在需要自带 .NET 10 运行库的便携版时使用。发布至 `.build/stage/栖格桌面/`，在仓库根目录生成 `栖格桌面-0.5.12-win-x64-dotnet10.zip`。 |
 
 **发布前使用干净的暂存目录。** 脚本不会清除上次构建留下的文件。精简版应保留一个主程序、对应的 `.exe.config`、依赖 DLL、第三方声明和使用说明。安装包编译脚本会拒绝混有旧版 `runtime/` 或 .NET 10 主程序文件的目录。
 
@@ -75,7 +82,7 @@ g++.exe -dumpmachine
 
 [构建脚本](../installer/compile.ps1)首次运行时下载 [Inno Setup 编译工具 6.7.3](https://www.nuget.org/packages/Tools.InnoSetup/6.7.3) 和[同版本简体中文翻译](https://github.com/jrsoftware/issrc/blob/is-6_7_3/Files/Languages/Unofficial/ChineseSimplified.isl)。两个文件按固定 SHA-256 校验，缓存在 `.build/` 中。安装过程不依赖网络。
 
-[安装脚本](../installer/QiGe.iss)采用当前用户安装，使用固定的 AppId `QiGeDesktop`。新安装时可选择安装目录和是否创建桌面快捷方式。开始菜单入口带 `--settings`。安装程序检测 .NET Framework 4.8 或更高版本。0.4.20 精简版可直接在原目录覆盖更新至 0.5.9，保留布局、分组和设置。已安装 0.4.1 完整版的用户需先卸载旧版，再安装精简版，避免混用两种运行库。
+[安装脚本](../installer/QiGe.iss)采用当前用户安装，使用固定的 AppId `QiGeDesktop`。新安装时可选择安装目录和是否创建桌面快捷方式。开始菜单入口带 `--settings`。安装程序检测 .NET Framework 4.8 或更高版本。0.4.20 精简版可直接在原目录覆盖更新至 0.5.12，保留布局、分组和设置。已安装 0.4.1 完整版的用户需先卸载旧版，再安装精简版，避免混用两种运行库。
 
 确认安装或卸载时，通过退出事件请求正在运行的实例保存布局并退出。安装只迁移原先启用的栖格启动项。卸载前即使主实例已退出，也要检查 `restore-icons.pending`。标记仍在时中止卸载，保留恢复所需的程序和数据。详见[调试与恢复](#调试与恢复)。
 
@@ -164,7 +171,7 @@ g++.exe -dumpmachine
 
 开机自启使用 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `QiGe.Desktop`，默认关闭。普通实例共享同一会话互斥量，切换编译版本前应先正常退出旧版。
 
-**旧版恢复。** 0.5.9 启动时通过 `IconLease.Recover` 处理旧版遗留的 `restore-icons.pending`，正常整理不需要隐藏图标。若遗留状态无法清除，请先正常退出栖格，再执行 `栖格桌面.exe --restore`，检查桌面右键“查看 → 显示桌面图标”。不要手工删除恢复标记。
+**旧版恢复。** 0.5.12 启动时通过 `IconLease.Recover` 处理旧版遗留的 `restore-icons.pending`，正常整理不需要隐藏图标。若遗留状态无法清除，请先正常退出栖格，再执行 `栖格桌面.exe --restore`，检查桌面右键“查看 → 显示桌面图标”。不要手工删除恢复标记。
 
 **只读诊断。** 运行中的版本应与 `tests/verify.ps1` 指向的程序一致。脚本调用 `--probe-readonly --icons`，最后一个参数是诊断文件路径。请在格子可见且 Windows“显示桌面图标”已开启的环境检查 `NativeListVisible = True`、`NativeListClipped = False` 和 `LooseVisible = 0`。旧版引用可能使 `DesktopReferences` 非零。诊断结果只说明窗口和 Shell 状态，还需测试实际粘贴和壁纸事件。
 
