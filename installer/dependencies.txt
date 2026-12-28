@@ -1,3 +1,7 @@
+QiGe Desktop includes TranslucentTB 2026.4 taskbar code
+and the upstream ExplorerTAP.dll. See TTB-052.md, TranslucentTB-LICENSE.md
+and TranslucentTB-NOTICES.txt. No TranslucentTB.exe or runtime downloader.
+
 Microsoft.Bcl.AsyncInterfaces, System.Buffers, System.IO.Pipelines, System.Memory,
 System.Numerics.Vectors, System.Runtime.CompilerServices.Unsafe,
 System.Text.Encodings.Web, System.Text.Json and System.Threading.Tasks.Extensions

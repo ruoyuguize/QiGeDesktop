@@ -4,20 +4,21 @@ namespace QiGe;
 
 // Window rectangles are physical pixels in the virtual desktop. Saved dimensions
 // and offsets are DIPs relative to the chosen monitor's work area.
-internal static class TileAlignment {
+internal static partial class TileAlignment {
     internal const int Gap=12;
     static int Px(int value,double scale)=>(int)Math.Round(value*scale);
 
-    internal static Pixels Resolve(Tile tile,Pixels area,double scale){
+    internal static Pixels Resolve(Tile tile,Pixels area,double scale,System.Drawing.Point shift=default){
         int width=Math.Min(area.Width,Px(tile.Width,scale));
         int height=Math.Min(area.Height,Px(tile.Folded?TileWindow.Bar:tile.Height,scale));
-        int x=(int)Platform.Clamp(Math.Round(tile.X*scale),0,area.Width-width);
-        int y=(int)Platform.Clamp(Math.Round(tile.Y*scale),0,area.Height-height);
+        int x=(int)Platform.Clamp(Math.Round(((double)tile.X+shift.X)*scale),0,area.Width-width);
+        int y=(int)Platform.Clamp(Math.Round(((double)tile.Y+shift.Y)*scale),0,area.Height-height);
         return new(area.Left+x,area.Top+y,width,height);
     }
 
-    internal static bool Capture(Tile tile,string screen,Pixels area,double scale,Pixels rect,bool moving=false){
-        var expected=Resolve(tile,area,scale);
+    internal static bool Capture(Tile tile,string screen,Pixels area,double scale,Pixels rect,bool moving=false,
+                                 System.Drawing.Point shift=default){
+        var expected=Resolve(tile,area,scale,shift);
         var old=(tile.Screen,tile.X,tile.Y,tile.Width,tile.Height);
         bool switched=!string.IsNullOrEmpty(tile.Screen)&&!Profile.Eq(tile.Screen,screen);
         tile.Screen=screen;
@@ -68,6 +69,10 @@ internal static class TileAlignment {
     }
 
     internal static void Checks(Action<bool,string> expect){
+#if QIGE_CHECKS
+        DistributionChecks(expect);
+        WorkAreaChecks.Run(expect);
+#endif
         Pixels area=new(-1920,-120,1920,1080);
         Pixels peer=new(-1400,100,360,240);
         Pixels Align(int x,int y,bool enabled=true)=>Snap(new(x,y,240,160),area,1.5,new[]{peer},enabled);

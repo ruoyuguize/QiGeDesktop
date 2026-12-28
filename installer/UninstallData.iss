@@ -82,8 +82,9 @@ function IsStoredFile(Name: String): Boolean;
 var S: String;
 begin
   S := Lowercase(Name);
-  Result := (S = 'layout.json') or (S = 'layout.json.bak') or
-    (S = 'before-sort.json') or (S = 'before-sort.json.bak') or (S = 'error.log');
+  Result := (S = 'layout.json') or (S = 'layout.json.bak') or (S = 'taskbar.json') or
+    (S = 'before-sort.json') or (S = 'before-sort.json.bak') or (S = 'error.log') or
+    (S = 'taskbar-engine.txt');
   if Result then Exit;
   if Pos('layout.json.damaged-', S) = 1 then begin
     Delete(S, 1, Length('layout.json.damaged-'));
@@ -92,6 +93,8 @@ begin
     Exit;
   end;
   if Pos('layout.json.', S) = 1 then Delete(S, 1, Length('layout.json.'))
+  else if Pos('taskbar.json.', S) = 1 then Delete(S, 1, Length('taskbar.json.'))
+  else if Pos('taskbar-engine.txt.', S) = 1 then Delete(S, 1, Length('taskbar-engine.txt.'))
   else if Pos('before-sort.json.', S) = 1 then Delete(S, 1, Length('before-sort.json.'))
   else Exit;
   Result := (Length(S) = 36) and (Copy(S, 33, 4) = '.tmp') and IsDigits(Copy(S, 1, 32), True);
@@ -124,6 +127,47 @@ begin
   end else Result := False;
   // Only remove empty directories. Other files and all subdirectories stay put.
   if Result and not NonEmptyFolder(Dir) then Result := RemoveDir(Dir);
+end;
+
+// Only the pinned, private portable download belongs to this app. Never
+// recurse into a user folder or modify an independently installed copy.
+function PlainFolder(Path: String): Boolean;
+begin
+  Result := (FileAttributes(Path) and (DirectoryAttr or ReparseAttr)) = DirectoryAttr;
+end;
+
+procedure RemoveComponentFile(Dir, Name: String);
+var Path: String; Attr: Integer;
+begin
+  Path := Dir + '\' + Name;
+  Attr := FileAttributes(Path);
+  if (Attr <> -1) and ((Attr and (DirectoryAttr or ReparseAttr)) = 0) then
+    if not DeleteFile(Path) then Log('未移除组件文件 ' + Name);
+end;
+
+procedure RemoveTaskbarCache;
+var Data, Parent, Dir, Assets: String;
+begin
+  Data := ExpandConstant('{#DataDir}');
+  Parent := Data + '\Taskbar';
+  Dir := Parent + '\2026.4-x64';
+  Assets := Dir + '\Assets';
+  if not PlainFolder(Data) or not PlainFolder(Parent) or not PlainFolder(Dir) then Exit;
+  if FileExists(Data + '\taskbar-running.txt') then Exit;
+  RemoveComponentFile(Dir, 'TranslucentTB.exe');
+  RemoveComponentFile(Dir, 'ExplorerHooks.dll');
+  RemoveComponentFile(Dir, 'ExplorerTAP.dll');
+  RemoveComponentFile(Dir, 'ProgramLog.dll');
+  RemoveComponentFile(Dir, 'Xaml.dll');
+  RemoveComponentFile(Dir, 'resources.pri');
+  RemoveComponentFile(Dir, 'settings.json');
+  if PlainFolder(Assets) then begin
+    RemoveComponentFile(Assets, 'SplashScreen.jpeg');
+    RemoveComponentFile(Assets, 'SplashScreen.scale-400.jpeg');
+    if not NonEmptyFolder(Assets) then RemoveDir(Assets);
+  end;
+  if not NonEmptyFolder(Dir) then RemoveDir(Dir);
+  if not NonEmptyFolder(Parent) then RemoveDir(Parent);
 end;
 
 procedure PurgeAfterUninstall;

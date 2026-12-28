@@ -46,6 +46,8 @@ internal static class Native {
         SetStyle(hwnd,ExStyle,style);
     }
     internal static bool IsDesktopTool(nint hwnd)=>(GetStyle(hwnd,ExStyle)&(ToolWindow|AppWindow))==ToolWindow;
+    [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW")]
+    static extern nint SendMessageTimeout(nint handle,uint msg,nint wp,nint lp,uint flags,uint timeout,out nint result);
     internal static string TileStatus(){
         if(!File.Exists(Store.Config))return "No saved layout";
         var profile=Store.Read(Store.Config);
@@ -53,6 +55,7 @@ internal static class Native {
         var glass=new HashSet<nint>();
         nint bg=0;
         while((bg=FindWindowEx(0,bg,null,"栖格背景"))!=0&&glass.Add(bg)){}
+        int native=0,contained=0,items=0;
         int aligned=0,frosted=expected.Count(t=>profile.FrostedOf(t)&&profile.OpacityOf(t)>0);
         var found=new HashSet<nint>();int visible=0,placed=0,tools=0;
         var positions=new List<string>();
@@ -75,6 +78,20 @@ internal static class Native {
                             var area=Forms.Screen.FromHandle(w).WorkingArea;
                             var scale=GetDpiForWindow(w)/96d;
                             positions.Add($"({Math.Round((r.L-area.Left)/scale)},{Math.Round((r.T-area.Top)/scale)})");
+                            nint overlay=0;
+                            while((overlay=FindWindowEx(0,overlay,null,"栖格原生视图 • "+tile.Title))!=0){
+                                if(!IsWindowVisible(overlay)||GetWindow(overlay,4)!=w)continue;
+                                GetWindowThreadProcessId(overlay,out var panePid);
+                                if(panePid!=pid)continue;
+                                var control=FindWindowEx(overlay,0,"ExplorerBrowserControl",null);
+                                var defview=control!=0?FindWindowEx(control,0,"SHELLDLL_DefView",null):0;
+                                var list=defview!=0?FindWindowEx(defview,0,"SysListView32",null):0;
+                                if(list==0||!IsWindowVisible(list))continue;
+                                native++;
+                                if(GetWindowRect(overlay,out var inner)&&inner.L>=r.L&&inner.T>=r.T+TileWindow.Bar*scale-1&&
+                                   inner.R<=r.R&&inner.B<=r.B&&IsDesktopTool(overlay))contained++;
+                                if(SendMessageTimeout(list,0x1004,0,0,2,300,out var count)!=0)items+=(int)count;
+                            }
                             var below=GetWindow(w,2);
                             if(profile.FrostedOf(tile)&&profile.OpacityOf(tile)>0&&glass.Contains(below)&&
                                 IsWindowVisible(below)&&GetWindowRect(below,out var backdrop)&&
@@ -88,6 +105,7 @@ internal static class Native {
             }
         }
         return $"Tiles = {expected.Count} Visible = {visible} OnScreen = {placed}\nPositions = {string.Join(" ",positions)}\n"+
+            $"NativeViews = {native} Contained = {contained} Items = {items}\n"+
             $"Frosted = {frosted} AlignedBackdrops = {aligned}\nToolTiles = {tools}/{visible}";
     }
     internal static string ClassName(nint hwnd) {var s=new StringBuilder(128);GetClassName(hwnd,s,128);return s.ToString();}
@@ -99,7 +117,7 @@ internal static class Native {
             if(IsWindowVisible(worker)&&FindWindowEx(worker,0,"SHELLDLL_DefView",null)!=0) return worker;
         return 0;
     }
-    // Ordered from the uppermost tile down to the lowest ungrouped icon.
+    // Only the tiles and their optional backdrops are in this band.
     // Progman stays below normal windows on this desktop. Use our own HWNDs
     // as insertion anchors instead of trusting the permissions/lifetime of
     // whichever application currently happens to sit above the desktop.
@@ -238,11 +256,15 @@ internal static class DesktopView {
         void Marked();void Focused();
         [PreserveSig] int GetItemPosition(nint pidl,out Native.Pt position);
         [PreserveSig] int GetSpacing(out Native.Pt spacing);
-        void DefaultSpacing();void AutoArrange();void Select();void SelectPos();
+        void DefaultSpacing();void AutoArrange();void Select();[PreserveSig] int SelectPos(uint count,
+            [In,MarshalAs(UnmanagedType.LPArray,SizeParamIndex=0)] nint[] pidls,
+            [In,MarshalAs(UnmanagedType.LPArray,SizeParamIndex=0)] Native.Pt[] points,uint flags);
         void SetGroup();void GetGroup();void SetProp();void GetProp();void Tile();void Extended();void SetText();
         void SetCurrentFolderFlags(uint mask,uint flags);
         void GetCurrentFolderFlags(out uint flags);
-        void SortCount();void SetSort();void GetSort();
+        [PreserveSig] int GetSortColumnCount(out int count);
+        void SetSort();
+        [PreserveSig] int GetSortColumns([Out,MarshalAs(UnmanagedType.LPArray,SizeParamIndex=1)] SortColumn[] columns,int count);
         [PreserveSig] int GetItem(int index,ref Guid iid,[MarshalAs(UnmanagedType.Interface)]out IShellItem? item);
         void VisibleItem();void SelectedItem();
         void Selection();void SelectionState();void InvokeVerb();void SetModeAndSize();
@@ -290,16 +312,51 @@ internal static class DesktopView {
         }catch(COMException){}catch(InvalidOperationException){}catch(InvalidCastException){}
         return DesktopMetrics.Default;
     }
-    internal static void HideAfterRecording(Action record)=>WithView(fv=>{
-        fv.GetCurrentFolderFlags(out var flags);
-        if((flags&NoIcons)!=0)throw new InvalidOperationException("系统图标已隐藏，保留原有的显示状态。");
-        record();
-        fv.SetCurrentFolderFlags(NoIcons,NoIcons);
-        fv.GetCurrentFolderFlags(out flags);
-        if((flags&NoIcons)==0)throw new InvalidOperationException("系统拒绝了隐藏操作。");
-        return true;
-    });
-    internal static bool Hidden(bool? set=null)=>WithView(fv=>{
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SortColumn { public Guid Format;public uint Id;public int Direction; }
+    internal static nint IconList(){
+        var host=Native.DesktopHost();
+        if(host==0)return 0;
+        var view=Native.FindWindowEx(host,0,"SHELLDLL_DefView",null);
+        var list=view==0?0:Native.FindWindowEx(view,0,"SysListView32",null);
+        if(list==0)return 0;
+        Native.GetWindowThreadProcessId(list,out var owner);
+        Native.GetWindowThreadProcessId(Native.GetShellWindow(),out var explorer);
+        return explorer!=0&&explorer==owner?list:0;
+    }
+    [DllImport("gdi32.dll")] static extern nint CreateRectRgn(int left,int top,int right,int bottom);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(nint obj);
+    [DllImport("user32.dll")] static extern int GetWindowRgn(nint hwnd,nint region);
+    [DllImport("user32.dll")] static extern int SetWindowRgn(nint hwnd,nint region,bool redraw);
+    static int RegionKind(nint list){
+        var r=CreateRectRgn(0,0,0,0);
+        if(r==0)throw new InvalidOperationException("无法检查桌面图标显示区域。");
+        try{return GetWindowRgn(list,r);}
+        finally{DeleteObject(r);}
+    }
+    internal static bool IsClipped(nint list)=>list!=0&&RegionKind(list)==1; // NULLREGION
+    // Recovery only. Current releases do not acquire or change the desktop list.
+    internal static bool RestoreClippedList(nint list,uint pid){
+        if(!Native.IsWindow(list))return true;
+        Native.GetWindowThreadProcessId(list,out var current);
+        if(pid!=current||Native.ClassName(list)!="SysListView32")return true;
+        if(IconList()!=list)return false;
+        // Always undo our clip, including when the user has left icons off.
+        if(IsClipped(list)&&SetWindowRgn(list,0,true)==0)return false;
+        return RestoreList(list,pid);
+    }
+    internal static bool RestoreList(nint list,uint pid){
+        if(!Native.IsWindow(list))return true;
+        Native.GetWindowThreadProcessId(list,out var current);
+        if(pid!=current||Native.ClassName(list)!="SysListView32")return true;
+        if(Native.IsWindowVisible(list))return true;
+        if(IconList()!=list)return false;
+        if(LegacyHidden())return true; // User turned off desktop icons during the session.
+        Native.ShowWindow(list,4); // SW_SHOWNOACTIVATE
+        return Native.IsWindowVisible(list);
+    }
+    // Only a recovery record from a pre-0.4.17 build can change this flag.
+    internal static bool LegacyHidden(bool? set=null)=>WithView(fv=>{
         if(set.HasValue)fv.SetCurrentFolderFlags(NoIcons,set.Value?NoIcons:0);
         fv.GetCurrentFolderFlags(out var flags);
         return (flags&NoIcons)!=0;

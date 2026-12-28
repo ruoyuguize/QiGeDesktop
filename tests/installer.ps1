@@ -11,17 +11,24 @@ $name='栖格桌面 安装验证'
 $startLink=Join-Path ([Environment]::GetFolderPath('Programs')) "$name.lnk"
 $desktopLink=Join-Path $dir "测试桌面\$name.lnk"
 $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\QiGeDesktop.InstallerTest_is1'
+$runKey='HKCU:\Software\QiGeDesktop.InstallerTest'
+$runName='QiGe.Desktop.InstallerTest'
 $testUser=Join-Path $dir '测试用户'
 $dataDirs=@("$testUser\.QiGeDesktop","$testUser\Local\QiGeDesktop")
 $marker=Join-Path $dataDirs[0] 'restore-icons.pending'
 $token=[guid]::NewGuid().ToString('N')
-$owned=@('layout.json','layout.json.bak','before-sort.json','before-sort.json.bak','error.log',
+$owned=@('layout.json','layout.json.bak','before-sort.json','before-sort.json.bak','error.log','taskbar.json',"taskbar.json.$token.tmp",
+         'taskbar-engine.txt',"taskbar-engine.txt.$token.tmp",
          'layout.json.damaged-20261225-153045123',"layout.json.$token.tmp","before-sort.json.$token.tmp")
 $keep=@('我的笔记.txt','导出布局.json','layout.json.bak.old','layout.json.damaged-20261225-15304512X',
         "layout.json.$($token.Substring(1))z.tmp",'before-sort.json.mine.tmp','error.log.bak',
         '子目录\layout.json','子目录\before-sort.json','子目录\error.log')
 $original=Join-Path $testUser '栖格文件\旧分组\原件.txt'
-if((Test-Path -LiteralPath $reg) -or (Test-Path -LiteralPath $startLink) -or (Test-Path -LiteralPath $dir)){
+$component=Join-Path $dataDirs[0] 'Taskbar\2026.4-x64'
+$assets=@('TranslucentTB.exe','ExplorerHooks.dll','ExplorerTAP.dll','Xaml.dll','ProgramLog.dll','resources.pri','settings.json',
+          'Assets\SplashScreen.jpeg','Assets\SplashScreen.scale-400.jpeg')
+if((Test-Path -LiteralPath $reg) -or (Test-Path -LiteralPath $startLink) -or (Test-Path -LiteralPath $dir) -or
+   (Test-Path -LiteralPath $runKey)){
     throw '已有安装验证记录，停止以免覆盖。'
 }
 & "$root\installer\compile.ps1" -InstallCheck
@@ -29,11 +36,12 @@ function Assert-QiGe([bool]$test,[string]$label){
     if(!$test){throw "FAIL $label"}
     Write-Output "PASS $label"
 }
-function Invoke-QiGeSetup([int]$desktop,[switch]$withInstance,[string]$log="install-$desktop"){
+function Invoke-QiGeSetup([int]$desktop,[switch]$withInstance,[switch]$previewInstance,[string]$log="install-$desktop"){
     $argsList=@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=""$dir""","/DESKTOPICON=$desktop","/LOG=""$base\$log.log""")
     if($withInstance){
         $mutex=[Threading.Mutex]::new($false,'Local\QiGe.Desktop.InstallerTest.V1')
-        $quit=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,'Local\QiGe.Desktop.InstallerTest.Quit')
+        $eventName=if($previewInstance){"Local\$runName.Preview050.Quit"}else{"Local\$runName.Quit"}
+        $quit=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,$eventName)
     }
     try{
         $proc=Start-Process -FilePath $setup -ArgumentList $argsList -WindowStyle Hidden -PassThru
@@ -53,8 +61,14 @@ function New-QiGeFixtures {
     }
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($original))
     [IO.File]::WriteAllText($original,$token)
+    [void][IO.Directory]::CreateDirectory("$component\Assets")
+    foreach($file in $assets+@('保留.txt')){[IO.File]::WriteAllText("$component\$file",$token)}
 }
 function Assert-QiGeFixtures([bool]$purged){
+    foreach($file in $assets){
+        if((Test-Path -LiteralPath "$component\$file") -ne (Test-Path -LiteralPath $marker)){throw "FAIL 可选组件未按预期清理 $file"}
+    }
+    Assert-QiGe ([IO.File]::ReadAllText("$component\保留.txt") -ceq $token) '组件清理保留未知文件，受阻时不删除组件'
     foreach($folder in $dataDirs){
         foreach($leaf in $owned+$keep){
             $path=Join-Path $folder $leaf
@@ -78,7 +92,11 @@ function Remove-QiGeFixtures {
             if([IO.File]::Exists($path) -and [IO.File]::ReadAllText($path) -ceq $token){Remove-Item -LiteralPath $path}
         }
     }
-    foreach($folder in @("$testUser\栖格文件\旧分组","$testUser\栖格文件","$($dataDirs[0])\子目录",
+    foreach($file in $assets+@('保留.txt')){
+        $candidate="$component\$file"
+        if([IO.File]::Exists($candidate) -and [IO.File]::ReadAllText($candidate) -ceq $token){Remove-Item -LiteralPath $candidate}
+    }
+    foreach($folder in @("$component\Assets",$component,"$($dataDirs[0])\Taskbar","$testUser\栖格文件\旧分组","$testUser\栖格文件","$($dataDirs[0])\子目录",
                          "$($dataDirs[1])\子目录",$dataDirs[0],$dataDirs[1],"$testUser\Local",$testUser,"$dir\测试桌面",$dir)){
         if([IO.Directory]::Exists($folder) -and ![IO.Directory]::GetFileSystemEntries($folder).Length){
             [IO.Directory]::Delete($folder,$false)
@@ -136,10 +154,28 @@ try{
         $count++
     }
     Write-Output "PASS $count 个安装文件逐一校验"
-    Invoke-QiGeSetup 0
-    Assert-QiGe (!(Test-Path -LiteralPath $desktopLink) -and (Test-Path -LiteralPath $startLink)) '取消桌面快捷方式后仍保留开始菜单'
+    Assert-QiGe (!(Test-Path -LiteralPath $runKey)) '全新安装不添加自启项'
+    # The test setup uses a private registry key, never Windows' Run key.
+    [void](New-Item -Path $runKey -ErrorAction Stop)
+    $before='"'+$dir+'\旧版\栖格桌面.exe" --startup'
+    $after='"'+$app+'" --startup'
+    [void](New-ItemProperty -LiteralPath $runKey -Name $runName -Value $before -PropertyType String)
     New-QiGeFixtures
+    $locked=@()
+    try{
+        foreach($dll in 'QiGeTrayPosition.dll','ExplorerTAP.dll','QiGeAppearance.dll'){
+            $locked+=[IO.File]::Open("$dir\$dll",[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        }
+        Invoke-QiGeSetup 0 -withInstance -previewInstance
+    }finally{
+        foreach($handle in $locked){$handle.Dispose()}
+    }
+    Assert-QiGe ((Get-ItemPropertyValue -LiteralPath $runKey -Name $runName) -eq $after) '升级时更新已启用的模拟启动项'
+    Assert-QiGe ([IO.File]::ReadAllText("$($dataDirs[0])\layout.json") -ceq $token -and
+                 [IO.File]::ReadAllText("$($dataDirs[0])\taskbar.json") -ceq $token) '组件被占用时跳过相同文件，原布局和任务栏设置保留'
+    Assert-QiGe (!(Test-Path -LiteralPath $desktopLink) -and (Test-Path -LiteralPath $startLink)) '取消桌面快捷方式后仍保留开始菜单'
     Invoke-QiGeUninstall 'uninstall'
+    Assert-QiGe ($null -eq (Get-Item -LiteralPath $runKey).GetValue($runName)) '卸载移除自身模拟启动项'
     Assert-QiGeFixtures $false
     Remove-QiGeFixtures
     Assert-QiGe (!(Test-Path -LiteralPath $dir)) '保留模式测试完成后已清理模拟数据'
@@ -159,6 +195,14 @@ try{
 }finally{
     try{
         if((Test-Path -LiteralPath $uninstall) -and (Test-Path -LiteralPath $reg)){Invoke-QiGeUninstall 'uninstall-cleanup'}
-    }finally{Remove-QiGeFixtures}
+    }finally{
+        Remove-QiGeFixtures
+        if(Test-Path -LiteralPath $runKey){
+            $value=(Get-Item -LiteralPath $runKey).GetValue($runName)
+            if($value -and $value -in @($before,$after)){Remove-ItemProperty -LiteralPath $runKey -Name $runName}
+            $key=Get-Item -LiteralPath $runKey
+            if(!$key.ValueCount -and !$key.SubKeyCount){Remove-Item -LiteralPath $runKey}
+        }
+    }
 }
 Assert-QiGe (!(Test-Path -LiteralPath $dir)) '隔离测试目录和模拟数据已清理'

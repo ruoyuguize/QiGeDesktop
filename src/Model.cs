@@ -5,6 +5,11 @@ internal sealed class Tile {
     public string Id {get;set;}=Guid.NewGuid().ToString("N");
     public string Title {get;set;}="新格子";
     public string Screen {get;set;}="";
+    // Optional baseline for projecting this user's saved offsets after taskbar changes.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int ReferenceWorkWidth {get;set;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int ReferenceWorkHeight {get;set;}
     public int X {get;set;}=50;
     public int Y {get;set;}=50;
     public int Width {get;set;}=340;
@@ -22,6 +27,9 @@ internal sealed class Tile {
     public bool Inbox {get;set;}
     public int Sort {get;set;}
     public List<string> Paths {get;set;}=new();
+    // Mapped folders never own references. Only remember the displayed file names.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? MappedOrder {get;set;}
     public bool Mapped=>Folder.Length>0;
     public bool Accepts(string path) {
         if(Mapped||path.StartsWith("::"))return false;
@@ -47,7 +55,7 @@ internal sealed class Profile {
     public int Opacity {get;set;}=90;
     public string? ColorHex {get;set;}
     public int Radius {get;set;}=12;
-    public bool HideGroupedIcons {get;set;}=true;
+    public bool WindowsSorted {get;set;}
     public string DesktopSort {get;set;}="system";
     public bool DesktopSortDescending {get;set;}
     internal bool SortsDesktop=>DesktopSort!="system";
@@ -150,7 +158,7 @@ internal sealed class Profile {
     }
     public void Normalize(){
         DesktopSort=DesktopOrder.Normalize(DesktopSort);
-        if(!SortsDesktop)DesktopSortDescending=false;
+        if(!SortsDesktop)DesktopSortDescending=false;else WindowsSorted=false;
         if(Tiles==null||Excluded==null||Tiles.Count>200||Tiles.Any(t=>t==null||string.IsNullOrWhiteSpace(t.Title)||t.Folder==null||t.Rules==null||t.Paths==null||!Guid.TryParseExact(t.Id,"N",out _))||Tiles.Select(t=>t.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=Tiles.Count)
             throw new InvalidDataException("布局文件内容不完整");
         OpenMs=Platform.Clamp(OpenMs,0,3000);CloseMs=Platform.Clamp(CloseMs,150,10000);
@@ -166,6 +174,8 @@ internal sealed class Profile {
             t.Width=Platform.Clamp(t.Width,206,3000); t.Height=Platform.Clamp(t.Height,130,2200);
             t.Tone=Platform.Clamp(t.Tone,0,3);t.Sort=Platform.Clamp(t.Sort,0,3);
             t.Paths=t.Mapped?new():t.Paths.Where(p=>!string.IsNullOrWhiteSpace(p)&&seen.Add(p)).ToList();
+            t.MappedOrder=t.Mapped?t.MappedOrder?.Where(s=>!string.IsNullOrWhiteSpace(s))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Take(500).ToArray():null;
         }
     }
     internal static bool Eq(string a,string b)=>string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
@@ -258,12 +268,13 @@ internal static class Files {
     [DllImport("shell32.dll",CharSet=CharSet.Unicode)]static extern nint SHGetFileInfo(string path,uint attrs,out FileInfoW info,uint size,uint flags);
     [DllImport("shell32.dll",EntryPoint="SHGetFileInfoW",ExactSpelling=true)]static extern nint FileInfoFromPidl(nint pidl,uint attrs,out FileInfoW info,uint size,uint flags);
     [DllImport("shell32.dll",ExactSpelling=true,CharSet=CharSet.Unicode)]static extern int SHParseDisplayName(string name,nint context,out nint pidl,uint attrs,nint result);
-    static nint SystemIcon(string path,out FileInfoW info){
+    const uint ShIcon=0x100,ShListIndex=0x4000,ShPidl=8,ShLinkOverlay=0x8000,ShOverlayIndex=0x40;
+    static nint SystemIcon(string path,out FileInfoW info,uint flags=ShListIndex){
         uint size=(uint)Marshal.SizeOf<FileInfoW>();
-        if(!path.StartsWith("::"))return SHGetFileInfo(path,0,out info,size,0x4000);
+        if(!path.StartsWith("::"))return SHGetFileInfo(path,0,out info,size,flags);
         info=default;
         if(SHParseDisplayName(path,0,out var pidl,0,0)<0||pidl==0)return 0;
-        try{return FileInfoFromPidl(pidl,0,out info,size,0x4008);}
+        try{return FileInfoFromPidl(pidl,0,out info,size,flags|ShPidl);}
         finally{Marshal.FreeCoTaskMem(pidl);}
     }
     [DllImport("shell32.dll",ExactSpelling=true)]static extern int SHGetImageList(int size,ref Guid iid,out nint images);
@@ -272,7 +283,8 @@ internal static class Files {
     // Keep in-flight work, not every decoded native bitmap the user has ever seen.
     sealed class IconEntry {
         internal readonly int Pixels;
-        internal IconEntry(int pixels)=>Pixels=pixels;
+        internal readonly bool Overlay;
+        internal IconEntry(int pixels,bool overlay){Pixels=pixels;Overlay=overlay;}
         internal Task<ImageSource?>? Pending;
         internal Picture? Source;
         internal bool Invalid;
@@ -282,33 +294,35 @@ internal static class Files {
         internal Lazy<BitmapSource?>? Decode;
         internal WeakReference<ImageSource>? Bitmap;
     }
-    static readonly Dictionary<string,Dictionary<int,IconEntry>> Icons=new(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<string,Dictionary<(int Pixels,bool Overlay),IconEntry>> Icons=new(StringComparer.OrdinalIgnoreCase);
     static int variants;
     static readonly Dictionary<(nint List,int Index,int Pixels),Picture> Pictures=new();
     static readonly SemaphoreSlim Slots=new(3);
     internal static void FillIcon(Image image,string path,UIElement fallback)=>FillIcon(image,path,fallback,48);
-    internal static void FillIcon(Image image,string path,UIElement fallback,int pixels){
-        var task=IconAsync(path,pixels);
+    internal static void FillIcon(Image image,string path,UIElement? fallback,int pixels,bool linkOverlay=false){
+        var task=IconAsync(path,pixels,linkOverlay);
         image.Tag=task;
         if(task.Status!=TaskStatus.RanToCompletion){
             // A slow shell extension must not pin an entire discarded tile through its visual tree.
-            FillLater(task,new(image),new(fallback));return;
+            FillLater(task,new(image),fallback==null?null:new WeakReference<UIElement>(fallback));return;
         }
-        if(task.Result is {} bitmap){image.Source=bitmap;fallback.Visibility=Visibility.Hidden;}
+        if(task.Result is {} bitmap){image.Source=bitmap;if(fallback!=null)fallback.Visibility=Visibility.Hidden;}
     }
-    static async void FillLater(Task<ImageSource?> task,WeakReference<Image> target,WeakReference<UIElement> placeholder){
+    static async void FillLater(Task<ImageSource?> task,WeakReference<Image> target,WeakReference<UIElement>? placeholder){
         var bitmap=await task;
-        if(bitmap!=null&&target.TryGetTarget(out var image)&&ReferenceEquals(image.Tag,task)&&placeholder.TryGetTarget(out var fallback)){
-            image.Source=bitmap;fallback.Visibility=Visibility.Hidden;
+        if(bitmap!=null&&target.TryGetTarget(out var image)&&ReferenceEquals(image.Tag,task)){
+            image.Source=bitmap;
+            if(placeholder!=null&&placeholder.TryGetTarget(out var fallback))fallback.Visibility=Visibility.Hidden;
         }
     }
     // Share the same request for a path and physical pixel size. Once the last
     // visual releases a bitmap both cache levels allow its pixels to be collected.
     internal static Task<ImageSource?> IconAsync(string path)=>IconAsync(path,48);
-    internal static Task<ImageSource?> IconAsync(string path,int pixels){
+    internal static Task<ImageSource?> IconAsync(string path,int pixels,bool linkOverlay=false){
         pixels=Platform.Clamp(pixels,16,256);
+        var key=(Pixels:pixels,Overlay:linkOverlay&&Shortcut(path));
         lock(Pictures){
-            if(Icons.TryGetValue(path,out var sizes)&&sizes.TryGetValue(pixels,out var entry)){
+            if(Icons.TryGetValue(path,out var sizes)&&sizes.TryGetValue(key,out var entry)){
                 if(entry.Pending!=null)return entry.Pending;
                 if(entry.Source?.Bitmap is {} cached&&cached.TryGetTarget(out var bitmap))
                     return Task.FromResult<ImageSource?>(bitmap);
@@ -318,7 +332,7 @@ internal static class Files {
                     variants-=oldest.Value.Count;Icons.Remove(oldest.Key);
                 }
                 if(!Icons.TryGetValue(path,out sizes))Icons[path]=sizes=new();
-                sizes[pixels]=entry=new(pixels);variants++;
+                sizes[key]=entry=new(pixels,key.Overlay);variants++;
             }
             var task=LoadIcon(path,entry);
             if(!task.IsCompleted)entry.Pending=task;
@@ -368,12 +382,32 @@ internal static class Files {
         finally{lock(Pictures)entry.Pending=null;Slots.Release();}
     }
     static BitmapSource? DirectIcon(string path,int pixels){
-        SHGetFileInfo(path,0,out var info,(uint)Marshal.SizeOf<FileInfoW>(),0x100);
+        SystemIcon(path,out var info,ShIcon);
+        if(info.icon!=0&&ShortcutIcons.Decode(info.icon,pixels) is {} icon)return icon;
+        // If an item-specific handler supplies no usable pixels, ask the Shell
+        // for the file association without invoking that handler again.
+        const uint useFileAttributes=0x10,normalFile=0x80;
+        string name=path.StartsWith("::")?"item":Path.GetFileName(path);
+        SHGetFileInfo(name,normalFile,out info,(uint)Marshal.SizeOf<FileInfoW>(),ShIcon|useFileAttributes);
         return info.icon==0?null:ShortcutIcons.Decode(info.icon,pixels);
     }
-    static BitmapSource? ListIcon(nint systemList,int index,int pixels){
+    // Request the Shell's own link overlay, including the user's system style.
+    // Use the larger image list when available and keep the returned HICON as
+    // the fallback. This variant must not replace the bare icon in Pictures.
+    static BitmapSource? LinkIcon(string path,int pixels){
+        var list=SystemIcon(path,out var info,ShListIndex|ShIcon|ShOverlayIndex|ShLinkOverlay);
+        uint overlay=(uint)info.index>>24;
+        try{
+            if(list!=0&&overlay is >0 and <=15&&
+               ListIcon(list,info.index&0x00ffffff,pixels,overlay<<8) is {} result)return result;
+            if(info.icon==0)return null;
+            nint handle=info.icon;info.icon=0;
+            return ShortcutIcons.Decode(handle,pixels);
+        }finally{if(info.icon!=0)Native.DestroyIcon(info.icon);}
+    }
+    static BitmapSource? ListIcon(nint systemList,int index,int pixels,uint drawFlags=0){
         BitmapSource? FromList(nint images,bool jumbo=false){
-            var icon=ImageList_GetIcon(images,index,1);
+            var icon=ImageList_GetIcon(images,index,1|drawFlags);
             return icon==0?null:ShortcutIcons.Decode(icon,pixels,jumbo);
         }
         // List dimensions vary with Windows scaling. Prefer the smallest
@@ -402,6 +436,7 @@ internal static class Files {
                 return icon;
             }
         }
+        if(entry.Overlay&&LinkIcon(path,pixels) is {} overlay)return Keep(overlay);
         if(Shortcut(path)&&ShortcutIcons.Read(path,pixels) is {} custom)return Keep(custom);
         var list=SystemIcon(path,out var info);
         if(list==0)return Keep(DirectIcon(path,pixels));

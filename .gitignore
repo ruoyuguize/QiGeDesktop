@@ -8,6 +8,14 @@
 /.vs/
 /.idea/
 /.QiGeDesktop/
+/.QiGeDesktop-Preview-*/
+/.QiGeDesktop-Backups/
+taskbar.json*
+taskbar-engine.txt*
+taskbar-lift-*.txt*
+taskbar-native.txt*
+taskbar-running.txt*
+verification.txt
 **/node_modules/
 layout.json*
 before-sort.json*

@@ -203,10 +203,31 @@ internal static class UI {
          </ControlTemplate.Triggers>
        </ControlTemplate>
     """);
-    public static CheckBox Switch(string label,bool state,Action<bool> changed){
+    static CheckBox SwitchControl(string label,bool state){
         var c=new CheckBox{IsChecked=state,Template=SwitchTemplate,Cursor=Cursors.Hand,VerticalAlignment=VerticalAlignment.Center};
         System.Windows.Automation.AutomationProperties.SetName(c,label);
+        return c;
+    }
+    public static CheckBox Switch(string label,bool state,Action<bool> changed){
+        var c=SwitchControl(label,state);
         c.Click+=(_,_)=>{try{changed(c.IsChecked==true);}catch(Exception e){c.IsChecked=c.IsChecked!=true;Warn(e.Message);}};
+        return c;
+    }
+    // TogglePattern changes IsChecked directly. Observe both state transitions
+    // for taskbar preferences without changing the click semantics of tile UI.
+    public static CheckBox TaskbarSwitch(string label,bool state,Action<bool> changed){
+        var c=SwitchControl(label,state);
+        bool reverting=false;
+        void Update(object sender,RoutedEventArgs args){
+            if(reverting)return;
+            try{changed(c.IsChecked==true);}
+            catch(Exception e){
+                reverting=true;
+                try{c.IsChecked=c.IsChecked!=true;}finally{reverting=false;}
+                Warn(e.Message);
+            }
+        }
+        c.Checked+=Update;c.Unchecked+=Update;
         return c;
     }
     // Tile menus only. File items retain their native Shell menus.

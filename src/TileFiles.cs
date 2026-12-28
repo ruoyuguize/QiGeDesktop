@@ -1,6 +1,6 @@
 namespace QiGe;
 
-// A virtual tile owns references only. No filesystem transfer is permitted on drop.
+// Validate references first. DesktopStorage handles physical moves in a batch.
 internal static class TileFiles {
     internal static string LegacyRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"栖格文件");
     internal static bool Exists(string path)=>path.StartsWith("::{",StringComparison.Ordinal)&&Guid.TryParse(path.Substring(2),out _)||File.Exists(path)||Directory.Exists(path);
@@ -10,7 +10,7 @@ internal static class TileFiles {
     internal static DragDropEffects Effect(IDataObject data,DragDropEffects allowed,Tile tile){
         if(tile.Mapped||!data.GetDataPresent(DataFormats.FileDrop))return DragDropEffects.None;
         if(allowed.HasFlag(DragDropEffects.Link))return DragDropEffects.Link;
-        // A copy-only source may supply paths. NEVER negotiate MOVE, even for Shift+drag.
+        // QiGe performs its own desktop moves. Never ask an OLE source to delete originals.
         return allowed.HasFlag(DragDropEffects.Copy)?DragDropEffects.Copy:DragDropEffects.None;
     }
     internal static int Link(Profile config,Tile tile,IEnumerable<string> paths,out string error){

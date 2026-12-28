@@ -1,5 +1,6 @@
 param([string]$Sdk, [switch]$CompileOnly, [switch]$SkipRuntime, [switch]$Zip, [switch]$Stage, [switch]$Installer, [switch]$FullRuntime)
 $ErrorActionPreference='Stop'
+if($Installer -and $CompileOnly){throw '生成安装程序需要完整发布，请移除 -CompileOnly。'}
 Set-Location -LiteralPath $PSScriptRoot
 if (!$Sdk) {
     $cached=Join-Path ([IO.Path]::GetTempPath()) 'deskgrid-sdk-10.0.405-x64'
@@ -20,12 +21,15 @@ if($FullRuntime -and $Installer){throw '安装版使用系统 .NET Framework，�
 if(!$FullRuntime){$dest=Join-Path $env:DOTNET_CLI_HOME 'compact\栖格桌面'}
 elseif($Stage){$dest=Join-Path $env:DOTNET_CLI_HOME 'stage\栖格桌面'}
 $target="-p:Compact=$(!$FullRuntime)"
+$engine=Join-Path $env:DOTNET_CLI_HOME 'appearance'
+& "$PSScriptRoot\native\ttb\build.ps1" -Output $engine
+$layoutHash=(Get-FileHash -LiteralPath "$engine\QiGeTrayPosition.dll" -Algorithm SHA256).Hash
 if($CompileOnly){
   & $exe build src/QiGe.csproj -c Release --nologo $target
   if ($LASTEXITCODE) {throw 'compile failed'}
   return
 }
-& $exe publish src/QiGe.csproj -c Release --nologo -o $dest $target -p:DebugType=None -p:DebugSymbols=false
+& $exe publish src/QiGe.csproj -c Release --nologo -o $dest $target -p:QiGeLayoutHash=$layoutHash -p:DebugType=None -p:DebugSymbols=false
 if ($LASTEXITCODE) {throw 'publish failed'}
 if (!$FullRuntime) {
   $notices=Get-Content -Raw -LiteralPath 'installer\dependencies.txt'
@@ -56,6 +60,11 @@ foreach ($name in '壁纸交互测试.exe','壁纸交互测试.exe.config') {
     $retired=Join-Path $dest $name
     if (Test-Path -LiteralPath $retired -PathType Leaf) {Remove-Item -LiteralPath $retired}
 }
+foreach($item in 'QiGeAppearance.dll','QiGeTrayPosition.dll','ExplorerTAP.dll','TranslucentTB-LICENSE.md','TranslucentTB-NOTICES.txt'){
+    Copy-Item -LiteralPath (Join-Path $engine $item) -Destination $dest -Force
+}
+if(Test-Path -LiteralPath "$dest\TranslucentTB.exe"){throw '发布目录存在独立版 TranslucentTB，请使用干净的输出目录。'}
+Copy-Item -LiteralPath 'docs\TTB-052.md' -Destination $dest -Force
 Copy-Item -LiteralPath 'docs\USAGE.md' -Destination (Join-Path $dest '使用说明.txt') -Force
 if($Zip) {
     $version=([xml](Get-Content -LiteralPath 'src\QiGe.csproj' -Raw)).Project.PropertyGroup.Version

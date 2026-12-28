@@ -7,9 +7,9 @@ internal sealed partial class Settings : Window {
     readonly ScrollViewer pane;
     readonly TextBlock status=Txt("",12,Accent,true);
     readonly TextBlock heading=Txt("",24,Ink,true);
-    internal const int StylePage=6;
-    readonly string[] names={"桌面概览","格子与图标","壁纸交互","启动设置","查找文件","备份与恢复","格子外观"};
-    readonly string[] icons={"\uE80F","\uECA5","\uE91B","\uE713","\uE721","\uE777","\uE790"};
+    internal const int StylePage=6,TaskbarPage=7;
+    readonly string[] names={"桌面概览","格子与图标","壁纸交互","启动设置","查找文件","备份与恢复","格子外观","任务栏美化"};
+    readonly string[] icons={"\uE80F","\uECA5","\uE91B","\uE713","\uE721","\uE777","\uE790","\uE7F4"};
     Tile? styling;
     int page;
     bool shortWindow;
@@ -24,7 +24,7 @@ internal sealed partial class Settings : Window {
         var logo=new Image {Source=BitmapDecoder.Create(new Uri("pack://application:,,,/qige.ico"),BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames.OrderByDescending(f=>f.PixelWidth).First(),Width=40,Height=40};
         RenderOptions.SetBitmapScalingMode(logo,BitmapScalingMode.HighQuality);
         var side=new DockPanel{LastChildFill=true,Width=194,Margin=new Thickness(0)};
-        var brand=Row(logo,Stack(Txt("栖格桌面",18,Ink,true),Txt("设置中心    0.4.15",11.5,Muted)).Gap(left:12)).Gap(24,22,22);
+        var brand=Row(logo,Stack(Txt("栖格桌面",18,Ink,true),Txt("0.5.9",11.5,Muted)).Gap(left:12)).Gap(24,22,22);
         DockPanel.SetDock(brand,Dock.Top);side.Children.Add(brand);
         var close=Btn("退出并还原桌面",m.Quit).Gap(bottom:20,left:15,right:15);
         close.HorizontalContentAlignment=HorizontalAlignment.Center;
@@ -67,18 +67,19 @@ internal sealed partial class Settings : Window {
     }
     internal void RefreshStatus(){
         status.Text=m.Preview?"独立演示":m.Conflict?"等待退出腾讯桌面整理":m.Paused?"已暂停":m.Hidden?"格子已隐藏":
-            m.Complete?"虚拟分组":m.Starting?"正在准备图标":"保留原生图标";
+            "Windows 原生桌面";
         status.Foreground=B(m.Paused?"#976220":Accent);
     }
     internal void Reload()=>Go(page,styling);
     internal void RefreshCounts(){if(page==0||page==1||page==2)Reload();}
     internal void Go(int idx,Tile? tile=null){
         styling=tile!=null&&C.Tiles.Contains(tile)?tile:null;
-        updatePreview=null;
+        updatePreview=null;taskbarStatus=null;
         search?.Cancel();page=idx;nav.Children.Clear();body.Children.Clear();
-        foreach(int i in new[]{0,1,StylePage,2,3,4,5}){
+        foreach(int i in new[]{0,1,StylePage,TaskbarPage,2,3,4,5}){
             int id=i;var active=i==page;
             var item=Btn("",()=>Go(id));
+            System.Windows.Automation.AutomationProperties.SetName(item,names[i]);
             item.BorderThickness=new(0);item.Background=B(active?"#E9FFFFFF":"Transparent");
             item.Content=Row(Glyph(icons[i],16,active?Accent:Muted),Txt(names[i],14,active?Accent:Ink,active).Gap(left:13));
             item.HorizontalContentAlignment=HorizontalAlignment.Left;item.ToolTip=names[i];
@@ -87,7 +88,7 @@ internal sealed partial class Settings : Window {
         LayoutNavigation();
         heading.Text=names[idx];
         RefreshStatus();
-        switch(idx){case 0:Home();break;case 1:Groups();break;case 2:Interaction();break;case 3:SystemOptions();break;case 4:Find();break;case StylePage:Appearance();break;default:Backup();break;}
+        switch(idx){case 0:Home();break;case 1:Groups();break;case 2:Interaction();break;case 3:SystemOptions();break;case 4:Find();break;case StylePage:Appearance();break;case TaskbarPage:TaskbarAppearance();break;default:Backup();break;}
         pane.ScrollToTop();
     }
     void Add(FrameworkElement el,double gap=12){body.Children.Add(el.Gap(bottom:gap));}
@@ -107,7 +108,7 @@ internal sealed partial class Settings : Window {
         var lead=m.Conflict?"等待退出腾讯桌面整理":m.Paused?"桌面整理已暂停":m.Hidden?"格子已隐藏":
             grouped>0?$"已分组 {grouped} 个项目":"把常用项目拖入格子";
         var hint=m.Conflict?"退出腾讯桌面整理后，点击恢复整理。":m.Paused?"原生桌面图标已恢复。":
-            "文件保留在原位置。拖回桌面空白处即可解除分组。";
+            "格内的复制、改名和删除会作用于真实文件。";
         var welcome=Docked(Stack(Txt(lead,22,"White",true),Txt(hint,13,"#DEF6F7").Gap(9)),
             Btn(m.Paused?"恢复整理":m.Hidden?"显示格子":"暂停整理",m.Hidden?m.Toggle:m.Pause));
         var banner=Box(welcome,"#173850",18,24,"#99FFFFFF");
@@ -130,44 +131,17 @@ internal sealed partial class Settings : Window {
             tiles.Children.Add(card);
         }
         if(C.Tiles.Count>0)Add(tiles,6);
-        ActionRow("一键整理","按格子规则进行分类，先预览再应用。仅添加引用，不移动文件。",Btn("预览分类",m.Arrange));
-        ToggleRow("隐藏桌面上的重复图标",m.IconWarning??"已入格项目只在格子内显示。关闭后恢复系统图标，暂停栖格的桌面自动排序。",C.HideGroupedIcons,m.GroupIcons);
-    }
-    void DesktopSortCard(){
-        var modes=new[]{"system","name","size","modified"};
-        int selected=Math.Max(0,Array.IndexOf(modes,C.DesktopSort));
-        var order=Choice(new[]{"升序","降序"},C.DesktopSortDescending?1:0,i=>{
-            bool descending=i==1;
-            if(C.SortsDesktop&&C.DesktopSortDescending!=descending)
-                m.SetDesktopSort(C.DesktopSort,descending);
-        });
-        order.Width=88;order.IsEnabled=selected!=0;
-        var mode=Choice(new[]{"跟随 Windows","名称","大小","修改时间"},selected,i=>{
-            bool descending=modes[i] is "size" or "modified";
-            m.SetDesktopSort(modes[i],descending);
-            order.IsEnabled=i!=0;
-            order.SelectedIndex=descending?1:0;
-        });
-        mode.Width=152;
-        const string title="桌面图标自动排序";
-        System.Windows.Automation.AutomationProperties.SetName(mode,title);
-        System.Windows.Automation.AutomationProperties.SetName(order,"桌面图标排序方向");
-        mode.ToolTip="选择“跟随 Windows”可恢复系统排列方式。";
-        var content=Stack(Docked(Info(title,"只排格外图标，此电脑排第一。"),Row(mode,order)));
-        if(!C.HideGroupedIcons){
-            var hint=Txt("开启“隐藏桌面上的重复图标”后，自动排序才会生效。",12,Muted);
-            content.Children.Add(Docked(hint.Gap(right:12),Btn("开启去重",()=>m.GroupIcons(true))).Gap(12));
-        }
-        Add(Card(content),9);
+        ActionRow("一键整理","预览桌面项目的分类，再确认移入收纳目录。",Btn("预览分类",m.Arrange));
     }
     void Groups(){
-        ToggleRow("拖动格子自动对齐","靠近其他格子的边缘、中心线或屏幕边缘时吸附。按住 Alt 可自由移动。",C.SnapTiles,on=>{C.SnapTiles=on;m.Changed();});
+        ToggleRow("拖动格子自动对齐","拖动时吸附边缘、中心线和相等间距。缩放时吸附相同高度，按住 Alt 暂停吸附。",C.SnapTiles,on=>{C.SnapTiles=on;m.Changed();});
         Add(Actions(Btn("新建格子",()=>m.Create(false),true),Btn("映射文件夹",()=>m.Create(true)),Btn("分类预览",m.Arrange),Btn("撤销上次整理",m.Undo)));
         ((Button)((StackPanel)body.Children[1]).Children[3]).IsEnabled=File.Exists(Store.Last);
-        DesktopSortCard();
+        ActionRow("桌面收纳目录","桌面项目拖入格子时移动原件，拖回桌面可取出。其他目录的项目仅添加引用。",Btn("打开目录",()=>{Directory.CreateDirectory(DesktopStorage.Root);Native.Open(DesktopStorage.Root);}));
+        Add(Txt("桌面上的复制、粘贴、拖动和排序由 Windows 处理。格内选中后按 Ctrl+C 可复制，拖动可调整顺序。",12,Muted));
         ActionRow("应用快捷方式","选择已安装的应用，在桌面上创建快捷方式。",Btn("新建快捷方式…",()=>m.NewShortcut(this)));
         ToggleRow("隐藏快捷方式小箭头","只影响格子内的图标。系统桌面和资源管理器保持原样。",C.ArrowsOff,on=>{C.ArrowsOff=on;Apply();});
-        ToggleRow("新项目自动分类","仅对新出现的桌面文件应用分组规则。原路径保持不变。",C.SortNewDesktop,on=>{C.SortNewDesktop=on;C.AutoSort=on;m.Changed();});
+        ToggleRow("新项目自动分类","自动将新建的个人桌面项目移入收纳目录。公共桌面项请手动拖入。",C.SortNewDesktop,on=>{C.SortNewDesktop=on;C.AutoSort=on;m.Changed();});
         ActionRow("图标尺寸","默认跟随系统桌面，拖放时不修改文件内容。",Choice(new[]{"跟随桌面","小","中","大"},C.FollowDesktopSize?0:C.IconSize<30?1:C.IconSize>39?3:2,i=>{
             C.FollowDesktopSize=i==0;if(i>0)C.IconSize=new[]{26,34,44}[i-1];Apply();
         }));
@@ -295,8 +269,6 @@ internal sealed partial class Settings : Window {
         Paint();
     }
     void Interaction(){
-        ToggleRow("隐藏桌面上的重复图标","已分组的图标只在格子里显示，壁纸空白区仍可交互。关闭后暂停栖格的桌面自动排序。",C.HideGroupedIcons,m.GroupIcons);
-        if(m.IconWarning!=null)Add(Txt(m.IconWarning,12,"#9D5723"));
         int custom=C.Tiles.Count(t=>t.Auto.HasValue);
         ToggleRow("鼠标移出后自动收起",custom==0?"可在格子右键菜单中单独设置。":$"已有 {custom} 个格子单独设置，其余格子跟随此开关。",
             C.AutoFold,on=>{C.AutoFold=on;m.Restyle();});
@@ -306,11 +278,13 @@ internal sealed partial class Settings : Window {
             Delay(C.OpenMs,new[]{0,60,100,150,300,500,800},ms=>{C.OpenMs=ms;m.Restyle();}));
         var keys=new[]{"G","H","J","K","U","Y",C.HotKey}.Distinct().ToArray();
         ActionRow("临时隐藏全部格子","再次按下快捷键恢复。"+(m.HotkeyOK?"当前快捷键可用。":"注册未生效，请改用其他组合。"),Choice(keys.Select(s=>"Ctrl + Alt + "+s).ToArray(),Array.IndexOf(keys,C.HotKey),i=>{C.HotKey=keys[i];m.RegisterKey();m.Changed();Reload();}));
-        ActionRow("独立窗口模式","始终开启。格子以外不创建覆盖窗口，不拦截桌面双击。",Btn(m.Hidden?"显示全部":"临时隐藏",m.Toggle));
+        ActionRow("Windows 原生桌面","格子以外由 Windows 管理。点击、框选、复制与粘贴沿用系统行为。",Btn(m.Hidden?"显示全部":"临时隐藏",m.Toggle));
         Add(Txt("收起格子后，可以在原内容区域直接操作交互壁纸。",12,Muted));
     }
     void SystemOptions(){
-        ToggleRow("开机自动启动","当前用户登录后自动显示格子，不打开设置中心。",Native.IsStartup,Native.Startup);
+        ToggleRow("开机自动启动","当前用户登录后自动显示格子，不打开设置中心。",Native.IsStartup,on=>{
+            if(!m.Preview)Native.Startup(on);
+        });
         ActionRow("右键菜单","右键图标打开 Windows 文件菜单。右键格子标题或空白处打开栖格菜单。",Btn("管理格子",()=>Go(1)));
         Add(Txt("日常运行没有任务栏或托盘图标。右键格子可打开设置中心或退出。再次运行栖格也能打开设置中心。",13,Muted));
     }
@@ -386,9 +360,9 @@ internal sealed partial class Settings : Window {
                 Store.Save(C,Store.Last);m.LoadLayout(next);
             }
         }));
-        ActionRow("还原系统图标","关闭重复图标隐藏，保留文件分组。",Btn("恢复",()=>{m.GroupIcons(false);}));
+        ActionRow("临时切换桌面","临时隐藏格子，再次点击可恢复。",Btn(m.Hidden?"显示格子":"临时隐藏",m.Toggle));
         ActionRow("本地配置文件","布局与恢复信息仅保存在本机。",Btn("打开目录",()=>{Directory.CreateDirectory(Store.Dir);Native.Open(Store.Dir);}));
         if(Directory.Exists(TileFiles.LegacyRoot))ActionRow("旧版格子文件","0.2 版收纳的文件保留在原位置。",Btn("打开目录",()=>Native.Open(TileFiles.LegacyRoot)));
-        Add(Txt("栖格桌面 0.4.15    Windows x64",13,Muted));
+        Add(Txt("栖格桌面 0.5.9    Windows x64",13,Muted));
     }
 }

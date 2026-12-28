@@ -68,6 +68,39 @@ internal static class DesktopSnapshot {
             if(item!=null)Marshal.ReleaseComObject(item);
         }
     }
+    // Windows can leave the sort-column list empty on a manually arranged
+    // desktop. Also compare a few real item positions and identities. Rotate
+    // the middle sample so that changes confined to one column are not missed.
+    internal static bool ArrangementChanged(DesktopView.IFolderView2 view,DesktopGlyph[] old,int cursor){
+        if(old.Length==0)return false;
+        var origin=Origin();
+        var roots=Files.Roots();
+        foreach(var i in new[]{0,old.Length-1,old.Length/2,cursor%old.Length}.Distinct()){
+            nint id=0;
+            try{
+                if(view.Item(i,out id)!=0||id==0||view.GetItemPosition(id,out var pt)!=0)return true;
+                var g=old[i];
+                if(pt.X+origin.X!=g.X||pt.Y+origin.Y!=g.Y||!Profile.Eq(ItemPath(null,id,roots),g.Path))return true;
+            }finally{Marshal.FreeCoTaskMem(id);}
+        }
+        return false;
+    }
+    internal static DesktopView.SortColumn? SortKey(DesktopView.IFolderView2 view){
+        if(view.GetSortColumnCount(out int n)!=0||n<=0||n>16)return null;
+        var keys=new DesktopView.SortColumn[n];
+        return view.GetSortColumns(keys,n)==0?keys[0]:null;
+    }
+    internal static bool Reordered(DesktopGlyph[] before,DesktopGlyph[] after){
+        if(before.Length!=after.Length||before.Length==0)return false;
+        var previous=before.ToDictionary(g=>g.Path,StringComparer.OrdinalIgnoreCase);
+        bool moved=false;
+        for(int i=0;i<after.Length;i++){
+            var g=after[i];
+            if(!previous.TryGetValue(g.Path,out var p))return false;
+            if(g.X!=p.X||g.Y!=p.Y||!Profile.Eq(before[i].Path,g.Path))moved=true;
+        }
+        return moved;
+    }
     internal static DesktopGlyph[] Read(){
         try{
             return DesktopView.WithView(view=>{

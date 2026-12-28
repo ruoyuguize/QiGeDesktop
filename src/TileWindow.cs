@@ -29,13 +29,12 @@ internal sealed partial class TileWindow : Window {
         Foreground=B(Ink),Background=Brushes.White,BorderBrush=B("#55BDB4"),BorderThickness=new(1)};
     readonly List<TextBlock> captions=new();
     string ink="White";
-    readonly Thumb resize=new(){Width=16,Height=16,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom,Cursor=Cursors.SizeNWSE};
     readonly DispatcherTimer pending=new(DispatcherPriority.Input);
     Native.Pt anchor;
     Native.RectI before;
     double dragScale;
     bool moving,dragged,busy,menu,opening,closed,renameClick,editing;
-    public bool IsBusy=>moving||busy||menu||editing||resize.IsDragging||surface.IsMouseCaptured||scroll.IsMouseCaptureWithin;
+    public bool IsBusy=>moving||busy||menu||editing||itemEdit!=null||resize.IsDragging||surface.IsMouseCaptured||scroll.IsMouseCaptureWithin;
 
     // Keep the real HWND in the layout and Z-order checks without drawing
     // duplicate groups or intercepting input before Explorer hands over.
@@ -77,7 +76,7 @@ internal sealed partial class TileWindow : Window {
         };
         editor.LostKeyboardFocus+=(_,_)=>EndEdit(true);
         Deactivated+=(_,_)=>{
-            if(!Manager.WatchesDesktopSelection&&!IsBusy)Manager.ForgetPane(this);
+            if(!IsBusy)Manager.ForgetPane(this);
             EndEdit(true);
         };
         PreviewMouseDown+=(_,_)=>{if(editing&&!editor.IsMouseOver)EndEdit(true);};
@@ -128,27 +127,8 @@ internal sealed partial class TileWindow : Window {
         surface.Padding=M(1,0,1,1);
         surface.MouseRightButtonUp+=(_,e)=>{if(!e.Handled){e.Handled=true;OpenMenu();}};
         Grid.SetRow(surface,1);frame.Children.Add(surface);
-        BindSelection();
-        resize.Template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
-          <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Thumb">
-             <Grid Background="Transparent"><Path Data="M 3,12 L 12,3 M 8,12 L 12,8" Stroke="#90E1EFF5" StrokeThickness="1.4"/></Grid>
-          </ControlTemplate>
-        """);
-        resize.PreviewMouseLeftButtonDown+=(_,_)=>{Activate();};
-        resize.DragStarted+=(_,_)=>pending.Stop();
-        resize.DragDelta+=(_,e)=>{
-            if(Tile.Locked||Tile.Folded)return;
-            var wa=Forms.Screen.FromHandle(Hwnd).WorkingArea;
-            var scale=VisualTreeHelper.GetDpi(this);
-            if(!Native.GetWindowRect(Hwnd,out var a))return;
-            int right=wa.Right,bottom=wa.Bottom;
-            int maxW=Platform.Clamp((int)((right-a.L)/scale.DpiScaleX),206,3000);
-            int maxH=Platform.Clamp((int)((bottom-a.T)/scale.DpiScaleY),130,2200);
-            Width=Tile.Width=(int)Platform.Clamp(Math.Round(Width+e.HorizontalChange),206,maxW);
-            Height=Tile.Height=(int)Platform.Clamp(Math.Round(Height+e.VerticalChange),130,maxH);
-        };
-        resize.DragCompleted+=(_,_)=>{Remember();Schedule();};
-        Grid.SetRow(resize,1);frame.Children.Add(resize);
+        BindSelection();BindClipboard();BindItemEditing();
+        BindResize();
         Grid.SetRowSpan(dropEdge,2);
         frame.Children.Add(dropEdge);
         // Keep the outline above the content and exactly the size of the shell.
@@ -162,16 +142,15 @@ internal sealed partial class TileWindow : Window {
         Closed+=(_,_)=>{closed=true;Manager.ForgetPane(this);pending.Stop();Hwnd=0;backdrop.Dispose();};
         IsVisibleChanged+=(_,_)=>{UpdateBackdrop();if(!IsVisible){Manager.ForgetPane(this);pending.Stop();DragHint(false);}else Schedule();};
         AllowDrop=!tile.Mapped;
-        PreviewDragEnter+=(sender,e)=>{
-            DragOverTile(sender,e);
-            if(e.Effects!=DragDropEffects.None)manager.PreviewIncoming();
-        };
+        PreviewDragEnter+=DragOverTile;
         PreviewDragOver+=DragOverTile;
         PreviewDragLeave+=(_,_)=>DragHint(false);
         PreviewDrop+=(_,e)=>{
             e.Handled=true;e.Effects=DragDropEffects.None;
+            if(itemEdit!=null)return;
             try{
-                e.Effects=manager.DropItems(Tile,e.Data,e.AllowedEffects,out var error);
+                var slot=InsertAt(e.GetPosition(surface));
+                e.Effects=manager.DropItems(Tile,e.Data,e.AllowedEffects,out var error,slot);
                 if(error.Length>0)Dispatcher.BeginInvoke(()=>Warn(error));
             }catch(Exception ex){Dispatcher.BeginInvoke(()=>Warn(ex.Message));}
             finally{DragHint(false);Schedule();}
@@ -180,7 +159,9 @@ internal sealed partial class TileWindow : Window {
     }
     void DragOverTile(object sender,DragEventArgs e){
         e.Handled=true;
+        if(itemEdit!=null){e.Effects=DragDropEffects.None;return;}
         e.Effects=ExternalDrag(e.Data,e.AllowedEffects);
+        if(e.Effects!=DragDropEffects.None)InsertAt(e.GetPosition(surface));
     }
     internal bool ShowingHint=>dropEdge.IsVisible&&busy;
     internal DragDropEffects ExternalDrag(IDataObject data,DragDropEffects allowed){
@@ -189,6 +170,7 @@ internal sealed partial class TileWindow : Window {
         return effect;
     }
     internal void DragHint(bool on){
+        if(!on)ClearInsertion();
         if(on==busy)return;
         busy=on;
         if(on){pending.Stop();if(Tile.Folded)Fold(false);}
@@ -229,16 +211,17 @@ internal sealed partial class TileWindow : Window {
         dropEdge.BorderThickness=new(highlight);
         dropEdge.CornerRadius=Glass.BorderRadius(radius-stroke,highlight);
         shell.Clip=new RectangleGeometry(new Rect(0,0,shell.ActualWidth,shell.ActualHeight),radius,radius);
-        double inset=stroke+Math.Max(1,radius*.27);
-        resize.Margin=M(0,0,inset,inset);
+        resize.Radius=radius;
+        resize.InvalidateVisual();
     }
     static bool IsButton(DependencyObject? n){
         for(;n is Visual;n=VisualTreeHelper.GetParent(n))if(n is Button)return true;return false;
     }
     nint WndProc(nint h,int msg,nint wp,nint lp,ref bool handled) {
+        if(msg==0x001A||msg==0x007E)Manager.QueueWorkAreaCheck(); // Setting or display change
         if(msg==0x0047||msg==0x0005)UpdateBackdrop(); // WM_WINDOWPOSCHANGED / WM_SIZE
-        if(msg==0x21&&!editing){handled=true;return 3;} // MA_NOACTIVATE except during inline editing
-        if(msg==0x1F){if(moving)Mouse.Capture(null);}
+        if(msg==0x21&&!editing&&itemEdit==null){handled=true;return 3;} // MA_NOACTIVATE except during inline editing
+        if(msg==0x1F){if(moving)Mouse.Capture(null);if(resize.IsDragging)resize.CancelDrag();}
         // WM_DPICHANGED arrives before WPF has updated its transform. A move
         // between screens can leave the tile's logical size unchanged.
         if(msg==0x02E0)Dispatcher.BeginInvoke(()=>{
@@ -252,19 +235,22 @@ internal sealed partial class TileWindow : Window {
         uint dpi=Native.GetDpiForWindow(Hwnd);
         return dpi>0?dpi/96.0:VisualTreeHelper.GetDpi(this).DpiScaleX;
     }
-    IEnumerable<Pixels> Neighbours(){
+    bool SnapEnabled=>Profile.SnapTiles&&(Keyboard.Modifiers&ModifierKeys.Alt)==0;
+    IEnumerable<(Pixels Visible,Pixels Open)> Neighbours(Pixels area,double scale){
         foreach(var other in Manager.Windows){
             if(other==this||!other.IsVisible||other.closed)continue;
             nint h=other.Hwnd;
-            if(h!=0&&!Native.IsIconic(h)&&Native.GetWindowRect(h,out var r)&&r.W>0&&r.H>0)
-                yield return new(r.L,r.T,r.W,r.H);
+            if(h==0||Native.IsIconic(h)||!Native.GetWindowRect(h,out var r)||r.W<=0||r.H<=0||
+               !area.Contains(r.L+r.W/2,r.T+r.H/2))continue;
+            var visible=new Pixels(r.L,r.T,r.W,r.H);
+            yield return (visible,other.Tile.Folded?TileAlignment.Expanded(visible,other.Tile.Height,area,scale):visible);
         }
     }
     void EnterMonitor(Forms.Screen screen){
         if(Profile.Eq(Forms.Screen.FromHandle(Hwnd).DeviceName,screen.DeviceName))return;
         // Move fully onto the target first so GetDpiForWindow reports its scale,
         // even when restoring a very large tile onto a smaller monitor.
-        var a=screen.WorkingArea;
+        var a=Manager.AreaFor(screen);
         Native.SetWindowPos(Hwnd,0,a.X,a.Y,Math.Min(a.Width,Tile.Width),
             Math.Min(a.Height,Tile.Folded?Bar:Tile.Height),0x14);
     }
@@ -273,12 +259,17 @@ internal sealed partial class TileWindow : Window {
         var screen=Forms.Screen.FromPoint(new System.Drawing.Point(now.X,now.Y));
         if(finish)EnterMonitor(screen);
         double scale=WindowScale();
-        var area=screen.WorkingArea;
+        var area=Manager.AreaFor(screen);
         var size=TileAlignment.Resolve(Tile,area,scale);
         var raw=new Pixels(now.X-(int)Math.Round((anchor.X-before.L)*scale/dragScale),
             now.Y-(int)Math.Round((anchor.Y-before.T)*scale/dragScale),size.Width,size.Height);
-        bool snap=Profile.SnapTiles&&(Keyboard.Modifiers&ModifierKeys.Alt)==0;
-        var rect=TileAlignment.Snap(raw,area,scale,Neighbours(),snap);
+        var rect=raw;
+        if(SnapEnabled){
+            var peers=Neighbours(area,scale).ToArray();
+            rect=TileAlignment.Snap(raw,area,scale,peers.Select(p=>p.Visible),true);
+            if(peers.Length>=2)
+                rect=TileAlignment.EqualGaps(raw,rect,Tile.Height,area,scale,peers.Select(p=>p.Open).ToArray());
+        }
         if(!finish){MoveRaw(rect.X,rect.Y);return;}
         // Use the monitor under the released cursor, not whichever monitor still
         // happens to contain most of a tile straddling two displays.
@@ -290,11 +281,13 @@ internal sealed partial class TileWindow : Window {
         if(closed||moving||resize.IsDragging||Hwnd==0||Native.IsIconic(Hwnd))return;
         var s=Forms.Screen.AllScreens.FirstOrDefault(s=>Profile.Eq(s.DeviceName,Tile.Screen))??Forms.Screen.PrimaryScreen;
         if(s==null)return;
-        var a=s.WorkingArea;
+        var a=Manager.AreaFor(s);
         if(a.Width<=0||a.Height<=0)return;
         EnterMonitor(s);
         double scale=WindowScale();
-        var rect=TileAlignment.Resolve(Tile,a,scale);
+        lastProjection=WorkOffset(s,a,scale);
+        lastArea=a;WorkAreaPending=false;
+        var rect=TileAlignment.Resolve(Tile,a,scale,lastProjection);
         Width=Math.Min(Tile.Width,a.Width/scale);
         Height=Math.Min(Tile.Folded?Bar:Tile.Height,a.Height/scale);
         Native.SetWindowPos(Hwnd,0,rect.X,rect.Y,rect.Width,rect.Height,0x14);
@@ -307,8 +300,11 @@ internal sealed partial class TileWindow : Window {
            !Profile.Eq(s.DeviceName,Tile.Screen)&&!Forms.Screen.AllScreens.Any(a=>Profile.Eq(a.DeviceName,Tile.Screen)))
             return false; // Only temporarily displayed here while the preferred monitor is disconnected.
         var rect=new Pixels(r.L,r.T,r.W,r.H);
-        if(!s.WorkingArea.IntersectsWith(rect))return false;
-        return TileAlignment.Capture(Tile,s.DeviceName,s.WorkingArea,WindowScale(),rect,dragged);
+        var area=Manager.Preview?s.WorkingArea:WorkArea.Read(s,WorkArea.Trays());
+        if(!area.IntersectsWith(rect))return false;
+        // Never save a shell-projected position or a transition frame on exit.
+        if(!Manager.Preview&&!dragged&&(WorkAreaPending||(!lastArea.IsEmpty&&lastArea!=area)))return false;
+        return Manager.Projection.Capture(Tile,s.DeviceName,area,WindowScale(),rect,dragged,lastProjection);
     }
     void Remember(){
         if(closed)return;
@@ -340,10 +336,12 @@ internal sealed partial class TileWindow : Window {
         Fold(!opening);
     }
     internal void Fold(bool folded) {
+        if(folded&&itemEdit!=null&&!FinishItemRename(true))return;
+        CancelSlowRename();HideIconName();
         pending.Stop();
         Tile.Folded=folded;Height=folded?Bar:Tile.Height;
         SyncHeader();Place();
-        Manager.Changed();Manager.RepackDesktop();
+        Manager.Changed();
     }
     void ToggleLock(){
         Tile.Locked=!Tile.Locked;
@@ -378,20 +376,24 @@ internal sealed partial class TileWindow : Window {
         label.ToolTip=Tile.Locked?"已锁定，请先解锁再修改名称":"单击修改名称，拖动移动格子";
         fold.Content=Glyph(Tile.Folded?"\uE70D":"\uE70E",14,ink);
         surface.Visibility=Tile.Folded?Visibility.Collapsed:Visibility.Visible;
+        if((Tile.Folded||Tile.Locked)&&resize.IsDragging)resize.CancelDrag();
         resize.Visibility=Tile.Folded||Tile.Locked?Visibility.Collapsed:Visibility.Visible;
     }
     internal void Refresh(){
+        if(itemEdit!=null){refreshAfterEdit=true;return;}
+        CancelSlowRename();HideIconName();
+        ClearInsertion();
         EndBand(true);
         var keep=new HashSet<string>(SelectedPaths(),StringComparer.OrdinalIgnoreCase);
         pending.Stop();captions.Clear();Sync();items.Children.Clear();
         var files=Manager.Paths(Tile,out var err);
         if(files.Length==0||err!=null){
-            var hint=Caption(err??(Tile.Mapped?"这个目录暂时为空":"拖进来分组，拖回桌面解除\n文件始终保留在原路径"),12.5);
+            var hint=Caption(err??(Tile.Mapped?"这个目录暂时为空":"将桌面项目拖到这里收纳\n其他目录的文件只添加引用"),12.5);
             hint.TextAlignment=TextAlignment.Center;
             hint.SetBinding(WidthProperty,new System.Windows.Data.Binding("ActualWidth"){Source=items});
             items.Children.Add(hint.Gap(22,12));
         }
-        foreach(var path in Files.Sorted(files,Tile.Sort).Take(500)){
+        foreach(var path in DisplayOrder(files).Take(500)){
             var card=Entry(path,Files.Title(path));
             card.Mark(keep.Contains(path));items.Children.Add(card);
         }
@@ -405,9 +407,8 @@ internal sealed partial class TileWindow : Window {
     IconCard Entry(string path,string name){
         double size=Profile.FollowDesktopSize?Manager.DesktopIconPixels/VisualTreeHelper.GetDpi(this).DpiScaleX:Profile.IconSize;
         var icon=new Grid{Height=size+2,Width=size+4};
-        var text=Caption(name,12);text.TextWrapping=TextWrapping.NoWrap;text.TextTrimming=TextTrimming.CharacterEllipsis;text.TextAlignment=TextAlignment.Center;
-        var entry=new IconCard(path,Stack(icon,text.Gap(5)),5);
-        icon.Children.Add(Glyph("\uE8A5",size-2,"#A7D8E2"));
+        var text=Caption(name,12);IconLabel.Format(text);
+        var entry=new IconCard(path,Stack(icon,text.Gap(2)),5);
         var image=new Image{Width=size,Height=size,Stretch=Stretch.Uniform,SnapsToDevicePixels=true};
         RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
         image.Loaded+=(_,_)=>{
@@ -419,20 +420,13 @@ internal sealed partial class TileWindow : Window {
             }
             int sourcePixels=Profile.FollowDesktopSize?Manager.DesktopIconPixels:
                 (int)Math.Round(size*VisualTreeHelper.GetDpi(this).DpiScaleX);
-            if(image.Source==null)Files.FillIcon(image,path,icon.Children[0],sourcePixels);
+            if(image.Source==null)Files.FillIcon(image,path,null,sourcePixels,!Profile.ArrowsOff);
         };
         icon.Children.Add(image);
-        if(!Profile.ArrowsOff&&Files.Shortcut(path)){
-            var arrow=Box(Glyph("\uE8A7",10,"#1C66C4"),"White",2,1);
-            arrow.VerticalAlignment=VerticalAlignment.Bottom;arrow.HorizontalAlignment=HorizontalAlignment.Left;
-            icon.Children.Add(arrow);
-        }
-        entry.Width=Math.Max(74,size+(Profile.FollowDesktopSize?20:30));entry.Margin=new(1,3,1,3);entry.ToolTip=path;
+        entry.Width=Math.Max(74,size+(Profile.FollowDesktopSize?20:30));entry.Margin=new(1,3,1,3);
+        IconLabel.BindToolTip(entry,text);
         Manager.BindDrag(entry,image,this);
-        entry.MouseRightButtonUp+=(_,e)=>{
-            e.Handled=true;
-            WithMenu(()=>ShellMenu.Show(this,SelectionFor(entry)));
-        };
+        ShellMenu.Bind(entry,this,()=>SelectionFor(entry));
         return entry;
     }
     internal void WithMenu(Action action){
@@ -450,6 +444,7 @@ internal sealed partial class TileWindow : Window {
             MI(Tile.Locked?"\uE785":"\uE72E",Tile.Locked?"解锁格子":"锁定格子",ToggleLock));
         if(!Tile.Locked)menu.Items.Add(MI("\uE8AC","重命名",()=>Dispatcher.BeginInvoke(BeginEdit)));
         menu.Items.Add(MI("\uE790","格子外观…",()=>Manager.ShowSettings(Settings.StylePage,Tile)));
+        menu.Items.Add(AlignmentMenu());
         var sort=MI("\uE8CB","排列方式",()=>{});
         var choices=new[]{"手动","名称","类型","修改时间"};
         var icons=new[]{"\uE7C9","\uE8D2","\uE8A5","\uE823"};
@@ -468,7 +463,6 @@ internal sealed partial class TileWindow : Window {
         menu.Items.Add(MI("\uE738","移除格子…",()=>Manager.Remove(Tile),danger:true));
         menu.Items.Add(Divider());
         menu.Items.Add(MI("\uE713","设置中心",()=>Manager.ShowSettings()));
-        if(Manager.Complete)menu.Items.Add(MI("\uE7F4","恢复原生图标",()=>Manager.GroupIcons(false)));
         menu.Items.Add(MI("\uE7E8","退出栖格桌面",Manager.Quit));
         Popup(menu);
     }

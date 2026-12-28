@@ -235,6 +235,6 @@ internal sealed partial class Manager {
         if(file==null)return;
         Files.InvalidateIcon(file);
         if(Config.SortNewDesktop)incoming.Add(file);
-        CancelWarmup();QueueSync();
+        QueueSync();
     }
 }

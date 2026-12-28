@@ -116,21 +116,19 @@ internal sealed partial class Manager {
         key==Key.Delete&&modifiers==ModifierKeys.None&&!repeat;
     internal void OnIconKey(Window owner,KeyEventArgs e){
         if(!DeleteKey(e.Key,Keyboard.Modifiers,e.IsRepeat)||!owner.IsActive||e.Handled)return;
-        if(owner is TileWindow pane&&(pane.IsBusy||pane.Tile.Folded||selectedPane!=pane))return;
-        if(owner is LooseIcon&&selectedPane!=null)return;
+        if(owner is not TileWindow pane||pane.IsBusy||pane.Tile.Folded||selectedPane!=pane)return;
         if(Keyboard.FocusedElement is TextBoxBase)return;
-        if(owner is TileWindow tile)tile.WithMenu(()=>e.Handled=DeleteSelection(owner));
-        else e.Handled=DeleteSelection(owner);
+        pane.WithMenu(()=>e.Handled=DeleteSelection(pane));
     }
-    bool DeleteSelection(Window owner){
-        if(Deleting||Paused||Hidden||quitting||draggingItem||Mouse.Captured!=null||origin!=null||
-           layerRetry.IsEnabled||ShellMenu.Showing||!owner.IsVisible)return false;
-        var paths=owner is TileWindow pane?pane.SelectedPaths():selected.ToArray();
+    bool DeleteSelection(TileWindow owner){
+        if(Deleting||Paused||Hidden||quitting||draggingItem||Mouse.Captured!=null||
+           ShellMenu.Showing||!owner.IsVisible)return false;
+        var paths=owner.SelectedPaths();
         if(paths.Length==0)return false;
 #if QIGE_CHECKS
         if(Preview){CheckDeleteRequest?.Invoke(paths);return true;}
 #endif
-        if(Preview||owner is LooseIcon&&!Complete)return false;
+        if(Preview)return false;
         Deleting=true;
         try{
             if(RecycleBin.Check(paths) is string issue){Warn(issue);return true;}
@@ -147,15 +145,14 @@ internal sealed partial class Manager {
     void RefreshDeleted(string[] paths){
         // Reconcile partial operations too. A disconnected or inaccessible
         // directory is not evidence that the user removed its contents.
-        bool changed=false,desktop=false;
-        var roots=Files.Roots();
+        bool changed=false;
         foreach(var path in paths){
             try{File.GetAttributes(path);continue;}
             catch(FileNotFoundException){}
             catch(DirectoryNotFoundException){if(!Directory.Exists(Path.GetDirectoryName(path)))continue;}
             catch(IOException){continue;}
             catch(UnauthorizedAccessException){continue;}
-            Files.InvalidateIcon(path);incoming.Remove(path);SetSelected(path,false);
+            Files.InvalidateIcon(path);incoming.Remove(path);
             foreach(var t in Config.Tiles)
                 if(t.Mapped?Profile.Eq(t.Folder,Path.GetDirectoryName(path)??""):
                    t.Paths.Contains(path,StringComparer.OrdinalIgnoreCase))folderChanges.Add(t);
@@ -163,10 +160,8 @@ internal sealed partial class Manager {
             // An exclusion belongs to the old item that was dragged out of a
             // tile. A future shortcut with the same name is a new item.
             changed|=Config.Excluded.RemoveAll(p=>Profile.Eq(p,path))>0;
-            desktop|=TileFiles.AtDesktop(path,roots);
         }
         if(changed){Changed();Watch();}
-        if(desktop)CancelWarmup();
         QueueSync();
     }
 }

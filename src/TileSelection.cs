@@ -28,7 +28,6 @@ internal sealed partial class Manager {
         if(pane==selectedPane)return;
         selectedPane?.ClearIcons();
         selectedPane=pane;
-        if(pane!=null){EndSelection(true);ClearSelection();}
     }
     internal void ForgetPane(TileWindow pane){
         if(selectedPane==pane)SelectPane(null);
@@ -44,16 +43,20 @@ internal sealed partial class TileWindow {
     HashSet<string>? bandBefore;
     internal string[] SelectedPaths()=>Cards.Where(c=>c.Marked).Select(c=>c.Path).ToArray();
     internal void ClearIcons(){
+        CancelSlowRename();
+        HideIconName();
         EndBand(false);
         pivot=null;
         foreach(var card in Cards)card.Mark(false);
     }
     internal void SelectOnly(IconCard item){
+        HideIconName();
         Manager.SelectPane(this);
         foreach(var card in Cards)card.Mark(card==item);
         pivot=item.Path;
     }
     internal bool PressIcon(IconCard item,ModifierKeys keys){
+        HideIconName();
         Manager.SelectPane(this);
         bool control=(keys&ModifierKeys.Control)!=0;
         if((keys&ModifierKeys.Shift)!=0){
@@ -69,13 +72,16 @@ internal sealed partial class TileWindow {
         return false;
     }
     internal string[] SelectionFor(IconCard item){
+        HideIconName();
         if(!item.Marked)SelectOnly(item);
         return SelectedPaths();
     }
     void BindSelection(){
-        var overlay=new Canvas{IsHitTestVisible=false,ClipToBounds=true};
+        var overlay=selectionOverlay;
         band.Visibility=Visibility.Collapsed;
         overlay.Children.Add(band);Grid.SetRow(overlay,1);frame.Children.Add(overlay);
+        BindInsertion(overlay);
+        BindIconName();
         // The ScrollViewer can handle bubbling mouse events on its own.
         // Only take blank space. Leave icons and scrollbar gestures alone.
         surface.Focusable=true;surface.FocusVisualStyle=null;
@@ -100,6 +106,8 @@ internal sealed partial class TileWindow {
         surface.LostMouseCapture+=(_,_)=>EndBand(true);
         surface.IsVisibleChanged+=(_,_)=>{if(!surface.IsVisible)EndBand(true);};
         PreviewKeyDown+=(_,e)=>{
+            if(itemEdit!=null||editing||Keyboard.FocusedElement is TextBoxBase)return;
+            if(HandleItemKey(e))return;
             if(e.Key==Key.Delete){Manager.OnIconKey(this,e);return;}
             if(e.Key!=Key.Escape||editing||menu)return;
             if(bandBefore!=null)EndBand(true);

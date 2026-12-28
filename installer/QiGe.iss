@@ -64,10 +64,17 @@ Type: files; Name: "{app}\壁纸交互测试.exe"
 Type: files; Name: "{app}\壁纸交互测试.exe.config"
 
 [Files]
+; Do not rewrite an unchanged component while it is mapped in the shell.
+Source: "{#Payload}\ExplorerTAP.dll"; DestDir: "{app}"; Hash: "{#TapHash}"; Flags: ignoreversion; Check: NeedsComponent('ExplorerTAP.dll', '{#TapHash}')
+Source: "{#Payload}\QiGeAppearance.dll"; DestDir: "{app}"; Hash: "{#AppearanceHash}"; Flags: ignoreversion; Check: NeedsComponent('QiGeAppearance.dll', '{#AppearanceHash}')
+Source: "{#Payload}\QiGeTrayPosition.dll"; DestDir: "{app}"; Hash: "{#LayoutHash}"; Flags: ignoreversion; Check: NeedsComponent('QiGeTrayPosition.dll', '{#LayoutHash}')
 Source: "{#Payload}\{#ExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\{#ExeName}.config"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Payload}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}\*.dll"; Excludes: "ExplorerTAP.dll,QiGeAppearance.dll,QiGeTrayPosition.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\ThirdPartyNotices.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}\TranslucentTB-LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}\TranslucentTB-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}\TTB-052.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\使用说明.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
@@ -79,10 +86,15 @@ Filename: "{app}\{#ExeName}"; Parameters: "--startup"; Description: "启动{#Tit
 
 [Code]
 const
+#ifdef InstallCheck
+  RunKey = 'Software\QiGeDesktop.InstallerTest';
+#else
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+#endif
   RunName = '{#SessionKey}';
   Instance = 'Local\{#SessionKey}.V1';
   QuitEvent = 'Local\{#SessionKey}.Quit';
+  PreviewQuitEvent = 'Local\{#SessionKey}.Preview050.Quit';
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppKey}_is1';
 var
   DesktopBox: TNewCheckBox;
@@ -95,6 +107,35 @@ function SignalEvent(Event: THandle): Boolean;
   external 'SetEvent@kernel32.dll stdcall';
 function CloseEvent(Event: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
+function OpenForWrite(Path: String; Access, Share: Cardinal; Security: THandle;
+  Disposition, Flags: Cardinal; Template: THandle): THandle;
+  external 'CreateFileW@kernel32.dll stdcall setuponly';
+
+function NeedsComponent(Name, Expected: String): Boolean;
+var Path: String;
+begin
+  Path := AddBackslash(WizardDirValue) + Name;
+  Result := True;
+  if FileExists(Path) then try
+    Result := CompareText(GetSHA256OfFile(Path), Expected) <> 0;
+  except
+    Log('无法校验现有组件 ' + Name);
+  end;
+end;
+
+// OPEN_EXISTING only. No truncation, delayed reboot writes or Explorer restart.
+function CheckComponent(Name, Expected: String): String;
+var Path: String; Handle: THandle;
+begin
+  Result := '';
+  Path := AddBackslash(WizardDirValue) + Name;
+  if not FileExists(Path) or not NeedsComponent(Name, Expected) then Exit;
+  Handle := OpenForWrite(Path, $40000000, 7, 0, 3, 0, 0);
+  if Handle = THandle(-1) then
+    Result := '无法更新 ' + Name + '。请检查目录写入权限。若组件仍被资源管理器使用，请保存工作，注销并重新登录后再安装。'
+  else
+    CloseEvent(Handle);
+end;
 
 function InitializeSetup: Boolean;
 begin
@@ -199,6 +240,7 @@ begin
   Result := not CheckForMutexes(Instance);
   if Result then Exit;
   Handle := OpenEvent(2, False, QuitEvent);
+  if Handle = 0 then Handle := OpenEvent(2, False, PreviewQuitEvent);
   if Handle = 0 then Exit;
   try
     if not SignalEvent(Handle) then Exit;
@@ -221,6 +263,9 @@ begin
   Result := ValidateLocation;
   if (Result = '') and not StopQiGe then
     Result := '栖格桌面还未完成退出。请检查是否有提示，正常退出栖格后再重试。';
+  if Result = '' then Result := CheckComponent('ExplorerTAP.dll', '{#TapHash}');
+  if Result = '' then Result := CheckComponent('QiGeAppearance.dll', '{#AppearanceHash}');
+  if Result = '' then Result := CheckComponent('QiGeTrayPosition.dll', '{#LayoutHash}');
 end;
 
 function StartupCommand: String;
@@ -257,7 +302,10 @@ end;
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var Current: String;
 begin
-  if (Step = usPostUninstall) and PurgeData then PurgeAfterUninstall;
+  if (Step = usPostUninstall) and not CheckForMutexes(Instance) then begin
+    RemoveTaskbarCache;
+    if PurgeData then PurgeAfterUninstall;
+  end;
   if Step <> usUninstall then Exit;
   if not StopQiGe or FileExists(ExpandConstant('{#Marker}')) then begin
     SuppressibleMsgBox('栖格尚未退出或系统图标尚未恢复。请打开栖格并正常退出后，再重试卸载。', mbError, MB_OK, IDOK);
