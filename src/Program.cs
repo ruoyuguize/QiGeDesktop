@@ -27,8 +27,12 @@ internal sealed class Program {
     }
     [STAThread]
     public static int Main(string[] args){
+#if QIGE_INSTALLED
+        if(args.Length==1&&args[0]=="--uninstall-restore")return UninstallCommand.Run(false);
+        if(args.Length==1&&args[0]=="--uninstall-check")return UninstallCommand.Run(true);
+#endif
         try{
-#if QIGE_VIRTUAL
+#if QIGE_VIRTUAL && !QIGE_INSTALLED
             Store.Dir=VirtualProfile.PreviewDir;
 #endif
             if(args.Contains("--probe-readonly")) {
@@ -51,7 +55,10 @@ internal sealed class Program {
 #endif
             app.DispatcherUnhandledException+=(_,e)=>{Store.Log(e.Exception);e.Handled=true;Warn("遇到异常，已保存诊断信息，将退出并恢复桌面。\n"+e.Exception.Message);app.Shutdown(2);};
             using var mutex=new Mutex(true,@"Local\QiGe.Desktop.V1",out var first);
-#if QIGE_VIRTUAL
+#if QIGE_INSTALLED
+            if(UninstallCommand.InProgress())return 3;
+#endif
+#if QIGE_VIRTUAL && !QIGE_INSTALLED
             using var preview=new Mutex(false,@"Local\QiGe.Desktop.Virtual0517",out var previewFirst);
             if(!first&&previewFirst){
                 if(!args.Contains("--quit"))Warn("请先正常退出正式版栖格桌面，待桌面原件归还后再启动虚拟收纳测试版。");
@@ -76,7 +83,11 @@ internal sealed class Program {
             if(!first){if(!args.Contains("--startup"))wake.Set();return 0;}
 #if QIGE_VIRTUAL
             if(args.Contains("--restore"))return 0;
+#if QIGE_INSTALLED
+            Store.Migrate();
+#else
             VirtualProfile.Initialize();
+#endif
 #else
             if(args.Contains("--restore")){
                 int failed=DesktopSession.Current.Restore();
@@ -163,6 +174,10 @@ internal sealed partial class Manager: IDisposable {
         Preview=preview;wake=start;this.exit=exit;
         Taskbar=new TaskbarController(preview,lease,()=>Settings?.RefreshTaskbarStatus());
         Config=preview?Profile.New():Store.Load();
+#if QIGE_INSTALLED
+        if(!preview&&File.Exists(VirtualProfile.SourceJournal))
+            DesktopStorage.Current.MapReturnedReferences(Config,VirtualProfile.SourceJournal);
+#endif
         Audio=new AudioController(preview,()=>Settings?.RefreshAudio(),()=>Config.HotKey);
         poll=Timer(750,Poll);
         save=Timer(260,()=>Flush());
@@ -500,6 +515,9 @@ internal sealed partial class Manager: IDisposable {
         next.RepairShortcutReferences();
 #if QIGE_VIRTUAL
         next=VirtualProfile.Import(next,VirtualProfile.SourceJournal);
+#if QIGE_INSTALLED
+        DesktopStorage.Current.Reconcile(next,Config);
+#endif
 #else
         TileFiles.AdoptLegacy(next);
         DesktopStorage.Current.Reconcile(next,Config);
@@ -540,7 +558,12 @@ internal sealed partial class Manager: IDisposable {
     internal void Remove(Tile t){
         if(Paused&&!t.Mapped)return;
 #if QIGE_VIRTUAL
-        if(!Ask("移除“"+t.Title+"”？仅解除分组，原件位置不变。"))return;
+        string effect="仅解除分组，原件位置不变。";
+#if QIGE_INSTALLED
+        if(!t.Mapped&&t.Paths.Any(p=>DesktopStorage.Current.Original(p)!=null))
+            effect="旧版收纳的原件将移回桌面，其余项目只解除分组。公共桌面写入受限时会移回个人桌面。";
+#endif
+        if(!Ask("移除“"+t.Title+"”？"+effect))return;
 #else
         if(!Ask("移除“"+t.Title+"”？"+(t.Mapped?"映射目录保持不变。":"收纳的原件将移回桌面，其他引用将解除。公共桌面写入受限时会移回个人桌面。")))return;
 #endif
@@ -618,8 +641,15 @@ internal sealed partial class Manager: IDisposable {
         int before=tile.Paths.Count;
         try{
 #if QIGE_VIRTUAL
-            foreach(var path in paths)
-                if(tile.Paths.Contains(path,StringComparer.OrdinalIgnoreCase))Config.RemoveRef(tile,path);
+#if QIGE_INSTALLED
+            if(!Preview&&paths.Any(p=>DesktopStorage.Current.Original(p)!=null))
+                paths=DesktopStorage.Current.ReleaseMixed(Config,tile,paths,p=>Store.Save(p));
+            else
+#endif
+            {
+                foreach(var path in paths)
+                    if(tile.Paths.Contains(path,StringComparer.OrdinalIgnoreCase))Config.RemoveRef(tile,path);
+            }
 #else
             if(Preview){
                 foreach(var path in paths)

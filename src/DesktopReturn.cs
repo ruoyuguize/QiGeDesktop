@@ -14,6 +14,14 @@ internal sealed partial class DesktopStorage {
     }
     static HashSet<string> References(Profile profile)=>profile.Tiles.Where(t=>!t.Mapped)
         .SelectMany(t=>t.Paths).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    bool ReturnDestination(Returned row){
+#if QIGE_INSTALLED
+        // Interrupted uninstall can also restore an originally public item
+        // directly to its own public desktop. Classic exit stays personal.
+        if(Child(row.Stored,shared)&&Common(row.Desktop))return true;
+#endif
+        return Personal(row.Desktop);
+    }
     List<Returned> ReadReturns(string journal){
         if(!File.Exists(journal))return new();
         var rows=JsonSerializer.Deserialize<List<Returned>>(File.ReadAllText(journal),Store.Json)
@@ -21,7 +29,7 @@ internal sealed partial class DesktopStorage {
         var sources=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var targets=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var row in rows){
-            if(row==null||Original(row.Stored)==null||!Personal(row.Desktop)||
+            if(row==null||Original(row.Stored)==null||!ReturnDestination(row)||
                 !sources.Add(row.Stored)||!targets.Add(row.Desktop)||row.Id.Index==0)
                 throw new InvalidDataException("退出清单中的项目无效。");
         }

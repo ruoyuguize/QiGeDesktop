@@ -8,6 +8,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <DefineConstants Condition="'$(QiGeChecks)' == 'true'">$(DefineConstants);QIGE_CHECKS</DefineConstants>
     <DefineConstants Condition="'$(VirtualPreview)' == 'true'">$(DefineConstants);QIGE_VIRTUAL</DefineConstants>
+    <DefineConstants Condition="'$(VirtualInstalled)' == 'true' and '$(VirtualPreview)' == 'true'">$(DefineConstants);QIGE_INSTALLED</DefineConstants>
     <LangVersion>latest</LangVersion>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
@@ -30,11 +31,11 @@
     <RestoreSources Condition="'$(Compact)' == 'true'">https://api.nuget.org/v3/index.json</RestoreSources>
     <PublishReadyToRun>false</PublishReadyToRun>
   </PropertyGroup>
-  <!-- The installer reads the single top-level PropertyGroup.Version. -->
+  <!-- The installer selects the matching classic or virtual version. -->
   <Choose>
     <When Condition="'$(VirtualPreview)' == 'true'">
       <PropertyGroup>
-        <Version>0.5.17</Version>
+        <Version>0.5.19</Version>
       </PropertyGroup>
     </When>
   </Choose>

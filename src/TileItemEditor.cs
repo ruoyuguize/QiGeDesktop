@@ -180,7 +180,7 @@ internal sealed partial class TileWindow {
             var single=Cards.Where(c=>c.Marked).Take(2).ToArray();
             if(single.Length!=1)return false;
             if(!e.IsRepeat){
-                if(e.Key==Key.F2)BeginItemRename(single[0]);else Native.Open(single[0].Path);
+                if(e.Key==Key.F2)BeginItemRename(single[0]);else Manager.OpenItem(this,single[0].Path);
             }
             return e.Handled=true;
         }

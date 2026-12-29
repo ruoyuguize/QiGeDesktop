@@ -46,7 +46,7 @@ internal sealed class VirtualIcons:IDisposable {
     static HashSet<string> Members(Profile profile){
         var roots=Files.Roots();
         return profile.Tiles.Where(t=>!t.Mapped).SelectMany(t=>t.Paths)
-            .Where(p=>TileFiles.AtDesktop(p,roots)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .Where(p=>TileFiles.AtDesktop(p,roots)&&TileFiles.Exists(p)).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
     internal void Start(nint handle)=>ticket=handle;
     internal void Update(Profile profile,bool active){
@@ -132,6 +132,17 @@ internal sealed class VirtualIcons:IDisposable {
             Status=ex.Message;
         }
     }
+#if QIGE_INSTALLED
+    internal static bool WaitForRelease(){
+        // Explorer releases its view asynchronously after the last QiGe window closes.
+        for(int attempt=0;attempt<60;attempt++){
+            var list=DesktopView.IconList();
+            if(list==0||GetProp(list,Key+"Ready")==0)return true;
+            Thread.Sleep(100);
+        }
+        return false;
+    }
+#endif
     internal static string Inspect(DesktopGlyph[] icons){
         var hwnd=DesktopView.IconList();
         var paths=File.Exists(Store.Config)?Members(Store.Read(Store.Config)):new HashSet<string>();

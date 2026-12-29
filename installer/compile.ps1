@@ -1,10 +1,11 @@
 #Requires -Version 7.0
-param([switch]$InstallCheck)
+param([switch]$InstallCheck,[switch]$VirtualInstalled)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $cache=Join-Path $root '.build'
-$app=Join-Path $cache 'compact\栖格桌面'
-$version=([xml](Get-Content -LiteralPath "$root\src\QiGe.csproj" -Raw)).Project.PropertyGroup.Version
+$app=Join-Path $cache $(if($VirtualInstalled){'virtual-installed\栖格桌面'}else{'compact\栖格桌面'})
+$project=([xml](Get-Content -LiteralPath "$root\src\QiGe.csproj" -Raw)).Project
+$version=if($VirtualInstalled){$project.Choose.When.PropertyGroup.Version}else{$project.PropertyGroup.Version}
 $payload=@(
     '栖格桌面.exe','栖格桌面.exe.config','使用说明.txt','ThirdPartyNotices.txt',
     'ExplorerTAP.dll','QiGeAppearance.dll','QiGeTrayPosition.dll',
@@ -13,6 +14,7 @@ $payload=@(
     'System.Memory.dll','System.Numerics.Vectors.dll','System.Runtime.CompilerServices.Unsafe.dll',
     'System.Text.Encodings.Web.dll','System.Text.Json.dll','System.Threading.Tasks.Extensions.dll'
 )
+if($VirtualInstalled){$payload+='QiGeIconView17.dll'}
 foreach($rel in $payload){
     if(!(Test-Path -LiteralPath (Join-Path $app $rel) -PathType Leaf)){
         throw "精简版发布目录缺少 $rel，请先构建 .NET Framework 4.8 版。"
@@ -32,7 +34,15 @@ $layoutHash=(Get-FileHash -LiteralPath "$app\QiGeTrayPosition.dll").Hash
 if($tapHash -ne 'EE4051D9E1805DC9B940CAA77816423F9CBA31A9F9B5EA51DB840405D365D19C'){
     throw 'ExplorerTAP.dll 与固定的 TranslucentTB 2026.4 组件不一致。'
 }
-if(![Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$app\栖格桌面.exe")).Contains($layoutHash)){
+$assembly=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$app\栖格桌面.exe"))
+if($VirtualInstalled){
+    $displayHash=(Get-FileHash -LiteralPath "$app\QiGeIconView17.dll" -Algorithm SHA256).Hash
+    # AssemblyMetadata strings are length-prefixed. A 64-character SHA-256 starts with byte 0x40.
+    if(!$assembly.Contains("QiGeDisplayHash@$displayHash")){
+        throw '虚拟收纳组件与栖格桌面内置的 SHA-256 不匹配，请重新构建。'
+    }
+}
+if(!$assembly.Contains($layoutHash)){
     throw '位置保护组件与栖格桌面内置的 SHA-256 不匹配，请重新构建。'
 }
 function Get-PinnedFile([string]$Uri,[string]$File,[string]$Hash){
@@ -62,6 +72,10 @@ $offset=[BitConverter]::ToUInt32($ico,($entry+12))
 $out=Join-Path $root 'dist'
 $name="栖格桌面-$version-安装程序-x64"
 $options=@('/Q',"/DAppVersion=$version","/DTapHash=$tapHash","/DAppearanceHash=$appearanceHash","/DLayoutHash=$layoutHash")
+if($VirtualInstalled){
+    $options+="/DDisplayHash=$displayHash"
+    $options+="/DAppHash=$((Get-FileHash -LiteralPath "$app\栖格桌面.exe" -Algorithm SHA256).Hash)"
+}
 if($InstallCheck){
     $out=Join-Path $cache 'installer-test'
     $name='InstallCheck'

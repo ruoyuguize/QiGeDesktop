@@ -60,17 +60,21 @@ internal static class RecycleBin {
     internal static bool Matches(string[] paths,Stamp[] expected)=>
         paths.Length==expected.Length&&paths.Select(Identify).SequenceEqual(expected);
 
-    internal static Window Confirmation(Window owner,string[] paths){
+    internal static Window Confirmation(Window owner,string[] paths,string? missingTarget=null){
         bool links=paths.All(p=>Files.Shortcut(p)&&!Directory.Exists(p));
         var prompt=new Window{ShowInTaskbar=false,ResizeMode=ResizeMode.NoResize};
-        Base(prompt,"栖格桌面  /  删除确认",516,Math.Min(430,259+Math.Max(0,paths.Length-1)*28));
+        Base(prompt,"栖格桌面  /  删除确认",516,missingTarget!=null?325:Math.Min(430,259+Math.Max(0,paths.Length-1)*28));
         if(owner.IsVisible)prompt.Owner=owner;
-        var title=Txt($"将 {paths.Length} 个{(links?"快捷方式":"项目")}移到回收站？",17,Ink,true);
+        var title=Txt(missingTarget!=null?"找不到目标，删除这个快捷方式吗？":$"将 {paths.Length} 个{(links?"快捷方式":"项目")}移到回收站？",17,Ink,true);
         bool mapped=owner is TileWindow pane&&pane.Tile.Mapped;
-        var description=Txt(links?"只移除快捷方式，目标程序和文件会保留。":
+        var description=Txt(missingTarget!=null?
+            (mapped?"程序可能已卸载或移动。只回收映射文件夹里的这个快捷方式。":
+                    "程序可能已卸载或移动。只将这个快捷方式移到回收站。"):links?"只移除快捷方式，目标程序和文件会保留。":
             mapped?"所选项目将从映射的源文件夹移除。快捷方式只移除链接。":
             "文件和文件夹会从原位置移除。快捷方式只移除链接，不影响目标。",13,Muted);
-        var list=new TextBox{Text=string.Join(Environment.NewLine,paths),IsReadOnly=true,IsTabStop=false,
+        var details=missingTarget==null?string.Join(Environment.NewLine,paths):
+            $"快捷方式　{paths[0]}{Environment.NewLine}{Environment.NewLine}原目标　{missingTarget}";
+        var list=new TextBox{Text=details,IsReadOnly=true,IsTabStop=false,
             FontSize=13,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
             BorderBrush=B("#D5E2E9"),Padding=new(9),Foreground=B(Ink),Background=Brushes.White};
         var cancel=Btn("取消",()=>prompt.DialogResult=false);cancel.IsCancel=true;cancel.IsDefault=true;
@@ -129,11 +133,30 @@ internal sealed partial class Manager {
         if(Preview){CheckDeleteRequest?.Invoke(paths);return true;}
 #endif
         if(Preview)return false;
+        return ConfirmRecycle(owner,paths,null);
+    }
+    internal void OpenItem(TileWindow owner,string path){
+        if(Deleting||Paused||Hidden||quitting||!owner.IsVisible)return;
+        var missing=MissingShortcut.Inspect(path);
+        if(missing==null){Native.Open(path);return;}
+        // A double click refers to just this card, even during a multi-selection.
+        owner.WithMenu(()=>ConfirmRecycle(owner,new[]{path},missing));
+    }
+    bool ConfirmRecycle(TileWindow owner,string[] paths,MissingShortcut? missing){
         Deleting=true;
         try{
             if(RecycleBin.Check(paths) is string issue){Warn(issue);return true;}
-            var expected=paths.Select(RecycleBin.Identify).ToArray();
-            if(RecycleBin.Confirmation(owner,paths).ShowDialog()!=true||quitting||Paused||Hidden)return true;
+            var expected=missing==null?paths.Select(RecycleBin.Identify).ToArray():new[]{missing.Identity};
+            if(RecycleBin.Confirmation(owner,paths,missing?.Target).ShowDialog()!=true||
+               quitting||Paused||Hidden||!owner.IsVisible)return true;
+            if(missing!=null&&MissingShortcut.Inspect(missing.PathName)!=missing){
+                Warn("快捷方式或目标已变化，已取消删除。请重新打开。");
+                return true;
+            }
+#if QIGE_CHECKS
+            if(Preview){CheckDeleteRequest?.Invoke(paths);RefreshDeleted(paths);return true;}
+#endif
+            if(Preview)return true;
             try{
                 if(RecycleBin.Send(Native.Handle(owner),paths,expected)&&paths.Any(TileFiles.Exists))
                     Warn("部分项目仍在原位置，请检查 Windows 权限或文件占用情况。");

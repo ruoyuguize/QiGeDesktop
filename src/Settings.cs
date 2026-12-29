@@ -1,8 +1,11 @@
 namespace QiGe;
 
 internal sealed partial class Settings : Window {
-#if QIGE_VIRTUAL
-    const string VersionLabel="0.5.17 测试版";
+#if QIGE_INSTALLED
+    const string VersionLabel="0.5.19";
+    const string SettingsTitle="栖格桌面  /  设置中心";
+#elif QIGE_VIRTUAL
+    const string VersionLabel="0.5.19 测试版";
     const string SettingsTitle="栖格桌面 "+VersionLabel+"  /  设置中心";
 #else
     const string VersionLabel="0.5.15";
@@ -172,7 +175,12 @@ internal sealed partial class Settings : Window {
         undo.IsEnabled&=File.Exists(Store.Last);
         Add(Actions(Btn("新建格子",()=>m.Create(false),true),Btn("映射文件夹",()=>m.Create(true)),WhenOrganizing("分类预览",m.Arrange),undo));
 #if QIGE_VIRTUAL
-        ActionRow("虚拟收纳","拖入或拖出格子只更改分组。暂停或退出后，Windows 按原设置显示桌面图标。",Btn("查看状态",()=>Go(0)));
+        string info="拖入或拖出格子只更改分组。暂停或退出后，Windows 按原设置显示桌面图标。";
+#if QIGE_INSTALLED
+        if(C.Tiles.Any(t=>!t.Mapped&&t.Paths.Any(p=>DesktopStorage.Current.Original(p)!=null)))
+            info="新项目保留在原处。旧版收纳的项目仍在收纳目录，拖回桌面时移回原件。";
+#endif
+        ActionRow("虚拟收纳",info,Btn("查看状态",()=>Go(0)));
 #else
         ActionRow("桌面收纳目录","暂停整理或正常退出时，原件回到个人桌面。恢复整理时按原分组收回。映射目录和外部引用保持原位。",Btn("打开目录",()=>{Directory.CreateDirectory(DesktopStorage.Root);Native.Open(DesktopStorage.Root);}));
 #endif
@@ -334,7 +342,7 @@ internal sealed partial class Settings : Window {
         Add(Txt("收起格子后，可以在原内容区域直接操作交互壁纸。",12,Muted));
     }
     void SystemOptions(){
-#if QIGE_VIRTUAL
+#if QIGE_VIRTUAL && !QIGE_INSTALLED
         var startup=Switch("开机自动启动",false,_=>{});
         startup.IsEnabled=false;
         ActionRow("开机自动启动","测试版仅手动启动，正式版的自启设置保持不变。",startup);
@@ -419,7 +427,7 @@ internal sealed partial class Settings : Window {
             }
         }));
         ActionRow("临时切换桌面","临时隐藏格子，再次点击可恢复。",Btn(m.Hidden?"显示格子":"临时隐藏",m.Toggle));
-#if QIGE_VIRTUAL
+#if QIGE_VIRTUAL && !QIGE_INSTALLED
         ActionRow("测试版配置目录",Store.Dir,Btn("打开目录",()=>{Directory.CreateDirectory(Store.Dir);Native.Open(Store.Dir);}));
 #else
         ActionRow("本地配置文件","布局与恢复信息仅保存在本机。",Btn("打开目录",()=>{Directory.CreateDirectory(Store.Dir);Native.Open(Store.Dir);}));

@@ -102,6 +102,15 @@ internal sealed partial class DesktopStorage {
             }
         }
     }
+#if QIGE_INSTALLED
+    // Only explicit release of a pre-upgrade, physically stored item moves a file.
+    // Batch.Release retains collision checks and rolls back a mixed drop atomically.
+    internal string[] ReleaseMixed(Profile profile,Tile tile,string[] paths,Action<Profile> save){
+        var returned=Apply(profile,b=>b.Release(profile,tile,paths),save);
+        return paths.Select(p=>Original(p)==null?p:
+            returned.FirstOrDefault(dest=>Profile.Eq(Path.GetFileName(dest),Path.GetFileName(p)))??p).ToArray();
+    }
+#endif
     internal string[] Apply(Profile profile,Action<Batch> change,Action<Profile> save){
         var batch=new Batch(this);
         var tiles=profile.Tiles.Select(t=>(tile:t,paths:t.Paths.ToArray(),inbox:t.Inbox)).ToArray();

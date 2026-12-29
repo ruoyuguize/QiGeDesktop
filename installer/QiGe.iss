@@ -1,4 +1,8 @@
+#ifdef DisplayHash
+#define Payload "..\.build\virtual-installed\栖格桌面"
+#else
 #define Payload "..\.build\compact\栖格桌面"
+#endif
 #define ExeName "栖格桌面.exe"
 #ifdef InstallCheck
   #define AppKey "QiGeDesktop.InstallerTest"
@@ -73,9 +77,12 @@ Type: files; Name: "{app}\壁纸交互测试.exe.config"
 Source: "{#Payload}\ExplorerTAP.dll"; DestDir: "{app}"; Hash: "{#TapHash}"; Flags: ignoreversion; Check: NeedsComponent('ExplorerTAP.dll', '{#TapHash}')
 Source: "{#Payload}\QiGeAppearance.dll"; DestDir: "{app}"; Hash: "{#AppearanceHash}"; Flags: ignoreversion; Check: NeedsComponent('QiGeAppearance.dll', '{#AppearanceHash}')
 Source: "{#Payload}\QiGeTrayPosition.dll"; DestDir: "{app}"; Hash: "{#LayoutHash}"; Flags: ignoreversion; Check: NeedsComponent('QiGeTrayPosition.dll', '{#LayoutHash}')
+#ifdef DisplayHash
+Source: "{#Payload}\QiGeIconView17.dll"; DestDir: "{app}"; Hash: "{#DisplayHash}"; Flags: ignoreversion; Check: NeedsComponent('QiGeIconView17.dll', '{#DisplayHash}')
+#endif
 Source: "{#Payload}\{#ExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\{#ExeName}.config"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Payload}\*.dll"; Excludes: "ExplorerTAP.dll,QiGeAppearance.dll,QiGeTrayPosition.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}\*.dll"; Excludes: "ExplorerTAP.dll,QiGeAppearance.dll,QiGeTrayPosition.dll,QiGeIconView17.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\ThirdPartyNotices.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\TranslucentTB-LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\TranslucentTB-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -97,6 +104,9 @@ const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
 #endif
   RunName = '{#SessionKey}';
+#ifdef DisplayHash
+  RestoreGate = 'Local\{#SessionKey}.Uninstalling';
+#endif
   Instance = 'Local\{#SessionKey}.V1';
   GuardAlive = 'Local\{#SessionKey}.GuardAlive';
   QuitEvent = 'Local\{#SessionKey}.Quit';
@@ -106,6 +116,10 @@ var
   DesktopBox: TNewCheckBox;
   PreviousPath, PreviousVersion: String;
   PurgeData: Boolean;
+#ifdef DisplayHash
+  GateHandle: THandle;
+  RestoreComplete: Boolean;
+#endif
 
 function OpenEvent(Access: Cardinal; Inherit: Boolean; Name: String): THandle;
   external 'OpenEventW@kernel32.dll stdcall';
@@ -291,6 +305,9 @@ begin
   if Result = '' then Result := CheckComponent('ExplorerTAP.dll', '{#TapHash}');
   if Result = '' then Result := CheckComponent('QiGeAppearance.dll', '{#AppearanceHash}');
   if Result = '' then Result := CheckComponent('QiGeTrayPosition.dll', '{#LayoutHash}');
+#ifdef DisplayHash
+  if Result = '' then Result := CheckComponent('QiGeIconView17.dll', '{#DisplayHash}');
+#endif
 end;
 
 function StartupCommand: String;
@@ -364,18 +381,75 @@ end;
 
 #include "UninstallData.iss"
 
+#ifdef DisplayHash
+function HoldRestoreGate(Attributes: THandle; Owner: Boolean; Name: String): THandle;
+  external 'CreateMutexW@kernel32.dll stdcall uninstallonly';
+
+function RestoreBeforeRemoval: Boolean;
+var ProgramPath, Args, Problem: String; Code: Integer;
+begin
+  Result := False;
+  ProgramPath := ExpandConstant('{app}\{#ExeName}');
+#ifdef InstallCheck
+  Args := '--uninstall-check';
+#else
+  Args := '--uninstall-restore';
+#endif
+  Problem := '无法验证或运行恢复程序，请在原位置覆盖安装后重试。';
+  Code := -1;
+  try
+    if RegularUpgradeFile(ProgramPath) and
+       (CompareText(GetSHA256OfFile(ProgramPath), '{#AppHash}') = 0) and
+       Exec(ProgramPath, Args, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) then begin
+      Result := (Code = 0) and QiGeStopped and not FileExists(ExpandConstant('{#Marker}'));
+      case Code of
+        2: Problem := '旧版收纳的原件未能全部归还。请检查文件占用、桌面权限和布局文件，再重试卸载。' + #13#10 +
+          ExpandConstant('{%USERPROFILE}\栖格收纳');
+        4: Problem := 'Windows 正在恢复桌面图标。请稍后重试。';
+        5: Problem := '任务栏状态尚未恢复。请先正常退出栖格，必要时重新登录 Windows 后再试。';
+      else
+        Problem := '栖格实例仍在运行或桌面尚未恢复。请稍后重试。';
+      end;
+    end;
+  except
+    Log('检查归还状态时发生错误。');
+  end;
+  Log(Format('栖格桌面卸载前归还结果 %d', [Code]));
+  if not Result then
+    SuppressibleMsgBox('已停止卸载，保留程序与配置。' + #13#10 + Problem, mbError, MB_OK, IDOK);
+end;
+
+procedure DeinitializeUninstall;
+begin
+  if GateHandle <> 0 then CloseEvent(GateHandle);
+end;
+#endif
+
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var Current: String;
 begin
   if (Step = usPostUninstall) and QiGeStopped then begin
+#ifdef DisplayHash
+    if not RestoreComplete then Exit;
+#endif
     RemoveTaskbarCache;
     if PurgeData then PurgeAfterUninstall;
   end;
   if Step <> usUninstall then Exit;
+#ifdef DisplayHash
+  // Keep ordinary launches out until the uninstaller has finished with the profile.
+  if CheckForMutexes(RestoreGate) then Abort;
+  GateHandle := HoldRestoreGate(0, False, RestoreGate);
+  if GateHandle = 0 then Abort;
+#endif
   if not StopQiGe or FileExists(ExpandConstant('{#Marker}')) then begin
     SuppressibleMsgBox('栖格尚未退出或系统图标尚未恢复。请打开栖格并正常退出后，再重试卸载。', mbError, MB_OK, IDOK);
     Abort;
   end;
+#ifdef DisplayHash
+  RestoreComplete := RestoreBeforeRemoval;
+  if not RestoreComplete then Abort;
+#endif
   if RegQueryStringValue(HKCU, RunKey, RunName, Current) and
      (CompareText(Current, StartupCommand) = 0) then
     RegDeleteValue(HKCU, RunKey, RunName);

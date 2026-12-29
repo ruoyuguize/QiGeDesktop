@@ -27,6 +27,7 @@ internal static class DesktopSnapshot {
         return (window,point.X,point.Y);
     }
 
+    internal static string? ParsingName(nint pidl)=>Name(null,pidl,AbsoluteParsing);
     static string? Name(DesktopView.IShellItem? item,nint pidl,uint form){
         nint ptr=0;
         try{

@@ -35,6 +35,15 @@ internal static class DesktopStorageChecks {
         expect(restored.SequenceEqual(entries)&&!tile.Paths.Any()&&entries.All(TileFiles.Exists)&&
             entries.All(p=>cfg.Excluded.Contains(p))&&!moved.Any(TileFiles.Exists)&&cfg.Classify(entries)==0,
             "拖回各自的原生桌面，排除自动收回");
+#if QIGE_INSTALLED
+        var upgraded=Profile.New();var mixed=upgraded.NewGroup("升级");
+        mixed.Paths.AddRange(new[]{file,link});
+        var legacy=storage.Apply(upgraded,b=>b.Collect(upgraded,new[]{file}),Save).Single();
+        var drop=storage.ReleaseMixed(upgraded,mixed,new[]{legacy,link},Save);
+        expect(drop.SequenceEqual(new[]{file,link})&&mixed.Paths.Count==0&&!File.Exists(legacy)&&
+            File.ReadAllText(file)=="data"&&File.ReadAllText(link)=="lnk"&&upgraded.Excluded.Contains(link),
+            "升级后混合拖出仅归还旧收纳原件，虚拟项目原地解除分组");
+#endif
         ExitCycle(dir,storage,entries,expect);
         OfflineChanges(Folder("退出后的操作"),expect);
         SessionRecovery(Folder("暂停和异常退出"),expect);

@@ -260,6 +260,10 @@ internal sealed class TaskbarController:IDisposable {
         disposed=true;debounce.Stop();refresh.Stop();
         if(preview)return;
         try{Stop();}catch(Exception ex){Store.Log(ex);}
+#if QIGE_INSTALLED
+        // A queued final reposition may not have been observed before disposal.
+        TaskbarLift.Recover(lease.OwnerKey);
+#endif
         try{Save();}catch(Exception ex){Store.Log(ex);}
     }
 }

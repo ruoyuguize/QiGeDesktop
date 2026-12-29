@@ -65,6 +65,7 @@ internal static class Checks {
             var icon=link==null?null:await Files.IconAsync(link,60) as BitmapSource;
             expect(link==Path.Combine(work,"ChatGPT 自定义.lnk")&&File.Exists(link)&&icon!=null,
                 "应用选择器试建 ChatGPT 快捷方式及读取图标");
+            expect(link!=null&&MissingShortcut.Inspect(link)==null,"已安装的 ChatGPT 应用快捷方式不提示删除");
             if(icon!=null){
                 var encoder=new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(icon));
@@ -563,6 +564,9 @@ internal static class Checks {
             DesktopStorageChecks.Run(work,Expect);
 #if QIGE_VIRTUAL
             VirtualProfileChecks.Run(work,Expect);
+#if QIGE_INSTALLED
+            UninstallRestoreChecks.Run(work,Expect);
+#endif
 #endif
             Expect(Manager.InSelection(false,true,ModifierKeys.None)&&!Manager.InSelection(true,false,ModifierKeys.None),
                 "普通框选随选择范围收缩");
@@ -692,6 +696,7 @@ internal static class Checks {
             Expect(!Native.ArrangeDesktop(0,new List<nint>{real.Hwnd},out _),"缺少桌面窗口时不将图标置顶");
             Expect(typeof(Manager).Assembly.GetType("QiGe.LooseIcon")==null,"程序不包含替代 Windows 桌面图标的窗口");
             await CommandDialogs(real,work,output,Expect);
+            MissingShortcutChecks.Run(manager,real,work,output,Expect);
             var visual=(Grid)((Border)real.Content).Child;
             var viewer=(ScrollViewer)((Border)visual.Children[1]).Child;
             var entries=(WrapPanel)viewer.Content;

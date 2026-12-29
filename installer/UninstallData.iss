@@ -11,7 +11,7 @@ begin
     PurgeData := ExpandConstant('{param:PURGEDATA|0}') = '1';
     Exit;
   end;
-  Dialog := CreateCustomForm(420, 189, True, True);
+  Dialog := CreateCustomForm(420, 229, True, True);
   try
     Dialog.Caption := '卸载{#Title}';
     Heading := TNewStaticText.Create(Dialog);
@@ -34,15 +34,19 @@ begin
       Parent := Dialog;
       AutoSize := False;
       WordWrap := True;
-      SetBounds(ScaleX(20), ScaleY(76), ScaleX(380), ScaleY(62));
-      Caption := '默认保留，重装后可以继续使用原布局。' + #13#10 +
-        '勾选后将永久删除当前用户的格子分组、设置、自动备份和日志。' + #13#10 +
-        '桌面原文件、映射文件夹和另行导出的布局都会保留。';
+      SetBounds(ScaleX(20), ScaleY(76), ScaleX(380), ScaleY(102));
+      Caption := '默认保留布局，重新安装后可继续使用。' + #13#10 +
+#ifdef DisplayHash
+        '卸载前会将旧版收纳的原件放回桌面。' + #13#10 +
+        '遇到同名文件会保留两份，归还失败会停止卸载。' + #13#10 +
+#endif
+        '勾选后将永久删除本机分组、设置、自动备份和日志。' + #13#10 +
+        '原文件、映射文件夹和另行导出的布局都会保留。';
     end;
     Next := TNewButton.Create(Dialog);
     with Next do begin
       Parent := Dialog;
-      SetBounds(ScaleX(218), ScaleY(146), ScaleX(86), ScaleY(26));
+      SetBounds(ScaleX(218), ScaleY(186), ScaleX(86), ScaleY(26));
       Caption := '下一步(&N)';
       Default := True;
       ModalResult := mrOk;
@@ -50,7 +54,7 @@ begin
     CancelButton := TNewButton.Create(Dialog);
     with CancelButton do begin
       Parent := Dialog;
-      SetBounds(ScaleX(314), ScaleY(146), ScaleX(86), ScaleY(26));
+      SetBounds(ScaleX(314), ScaleY(186), ScaleX(86), ScaleY(26));
       Caption := '取消';
       Cancel := True;
       ModalResult := mrCancel;
@@ -107,6 +111,41 @@ const
   DirectoryAttr = $10;
   ReparseAttr = $400;
 
+#ifdef DisplayHash
+// The installed build first restores active trays. A stale record must also
+// match TaskbarLift's exact filename and one of its two on-disk formats.
+// taskbar-native.txt and taskbar-running.txt require recovery, never a purge.
+function LiftNumber(S: String; Minimum: Int64): Boolean;
+var N: Int64;
+begin
+  N := StrToInt64Def(S, 0);
+  Result := (Int64ToStr(N) = S) and (N >= Minimum) and (N <= 4294967295);
+end;
+
+function IsRetiredLift(Dir: String; R: TFindRec): Boolean;
+var Name, Handle: String; Lines, Fields: TArrayOfString;
+begin
+  Result := False;
+  Name := Lowercase(R.Name);
+  if (Pos('taskbar-lift-', Name) <> 1) or (Copy(Name, Length(Name) - 3, 4) <> '.txt') then Exit;
+  Handle := Copy(Name, 14, Length(Name) - 17);
+  if not LiftNumber(Handle, 1) then Exit;
+  if ((R.Attributes and (DirectoryAttr or ReparseAttr)) <> 0) or
+     (R.SizeHigh <> 0) or (R.SizeLow > 256) then Exit;
+  if not LoadStringsFromFile(Dir + '\' + R.Name, Lines) then Exit;
+  if GetArrayLength(Lines) <> 1 then Exit;
+  if Length(Lines[0]) <> R.SizeLow then Exit;
+  Fields := StringSplit(Lines[0], ['|'], stAll);
+  if (GetArrayLength(Fields) <> 5) and (GetArrayLength(Fields) <> 10) then Exit;
+  if (Length(Fields[0]) <> 32) or not IsDigits(Lowercase(Fields[0]), True) or
+     not LiftNumber(Fields[1], 1) or not LiftNumber(Fields[2], 1) or
+     not LiftNumber(Fields[3], 1) or not LiftNumber(Fields[4], 0) then Exit;
+  if GetArrayLength(Fields) = 5 then Result := True
+  else Result := (Fields[5] = 'tray') and LiftNumber(Fields[6], -2147483647) and
+    LiftNumber(Fields[7], 1) and LiftNumber(Fields[8], 1) and LiftNumber(Fields[9], -2147483647);
+end;
+#endif
+
 function ClearStoredData(Dir: String): Boolean;
 var R: TFindRec; Attr, Err: Integer;
 begin
@@ -120,7 +159,11 @@ begin
   if not Result then Exit;
   if FindFirst(Dir + '\*', R) then try
     repeat
-      if IsStoredFile(R.Name) then begin
+      if IsStoredFile(R.Name)
+#ifdef DisplayHash
+        or IsRetiredLift(Dir, R)
+#endif
+      then begin
         if (R.Attributes and (DirectoryAttr or ReparseAttr)) <> 0 then Result := False
         else if not DeleteFile(Dir + '\' + R.Name) then Result := False;
       end;
@@ -173,6 +216,26 @@ begin
   if not NonEmptyFolder(Parent) then RemoveDir(Parent);
 end;
 
+#ifdef DisplayHash
+// RemoveDir is deliberately non-recursive. Unknown files, subdirectories and
+// links stay intact even if a file is created between the check and the call.
+procedure RemoveEmptyStorage;
+var Parent, Dir: String;
+begin
+#ifdef InstallCheck
+  Parent := ExpandConstant('{app}\测试用户\栖格收纳');
+#else
+  Parent := ExpandConstant('{%USERPROFILE}\栖格收纳');
+#endif
+  if not PlainFolder(Parent) then Exit;
+  Dir := Parent + '\个人桌面';
+  if PlainFolder(Dir) and not NonEmptyFolder(Dir) then RemoveDir(Dir);
+  Dir := Parent + '\公共桌面';
+  if PlainFolder(Dir) and not NonEmptyFolder(Dir) then RemoveDir(Dir);
+  if not NonEmptyFolder(Parent) then RemoveDir(Parent);
+end;
+#endif
+
 procedure PurgeAfterUninstall;
 var Success: Boolean;
 begin
@@ -182,6 +245,9 @@ begin
     // Remove old migration sources first so they cannot resurrect a deleted layout.
     Success := ClearStoredData(ExpandConstant('{#LegacyDir}'));
     if Success then Success := ClearStoredData(ExpandConstant('{#DataDir}'));
+#ifdef DisplayHash
+    if Success then RemoveEmptyStorage;
+#endif
   end;
   if Success then Log('已清除栖格桌面的本机布局和设置。')
   else begin

@@ -54,7 +54,7 @@ internal sealed partial class Manager {
             var owner=Window.GetWindow(item);
             owner?.Activate();item.Focus();
             if(!item.Marked)return;
-            if(OpenOnClick(e.ClickCount,keys)){Native.Open(path);return;}
+            if(OpenOnClick(e.ClickCount,keys)){OpenItem(pane,path);return;}
             if(Native.GetCursorPos(out var p)&&item.CaptureMouse()){
                 press=p;source=owner;
                 if(source!=null)source.PreviewKeyDown+=Cancel;

@@ -1,6 +1,12 @@
 # 栖格桌面 · 换电脑接手
 
-[项目首页](../README.md) · [使用说明](USAGE.md) · [开发入口](DEVELOPMENT.md) · [回归清单](TESTING.md) · [Wallpaper Engine 实机记录](HOME-TEST.md)
+[项目首页](../README.md) · [使用说明](USAGE-0519.md) · [开发入口](DEVELOPMENT.md) · [回归清单](TESTING.md) · [Wallpaper Engine 实机记录](HOME-TEST.md)
+
+## 复现 0.5.19
+
+从 [0.5.19 发布页](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.5.19) 获取安装程序、便携版、完整源码及 SHA-256 校验文件。安装版和便携版沿用当前账户的正式配置。新版虚拟收纳和旧版文件归还的区别见[使用说明](USAGE-0519.md)。
+
+开发请检出 `v0.5.19`，按[源码构建步骤](../README.md#从源码构建)准备运行文件并构建安装版。只运行 `build.ps1` 会生成旧收纳逻辑的构建。用 `build-virtual.ps1 -Installed -Checks` 生成检查程序，执行 `.\.build\virtual0519\checks\栖格桌面.exe --verify .\.build\qa-0519`。请勿把本机配置或测试输出加入发布包。
 
 ## 试用 0.5.17
 

@@ -158,33 +158,43 @@ internal sealed partial class TaskbarLift {
         }catch(Exception e){Store.Log(e);return false;}
     }
 
-    internal static void Recover(string? owner){
+    internal static bool ValidRecord(string[] parts){
+        static bool Number(string value,long min)=>long.TryParse(value,out var n)&&n>=min&&
+            n<=uint.MaxValue&&value==n.ToString();
+        if(parts.Length is not (5 or 10)||!Guid.TryParseExact(parts[0],"N",out _)||
+            !Number(parts[1],1)||!Number(parts[2],1)||!Number(parts[3],1)||!Number(parts[4],0))return false;
+        return parts.Length==5||parts[5]=="tray"&&Number(parts[6],int.MinValue)&&
+            Number(parts[7],1)&&Number(parts[8],1)&&Number(parts[9],int.MinValue);
+    }
+    internal static bool Recover(string? owner){
+        bool ok=true;
         foreach(var tray in TaskbarSession.Bars()){
             try{
                 var path=FileFor(tray);
                 if(!File.Exists(path))continue;
+                if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0||new FileInfo(path).Length>256)continue;
                 var saved=File.ReadAllText(path);
                 var parts=saved.Split('|');
-                if(parts.Length is not (5 or 10)||!Guid.TryParseExact(parts[0],"N",out _)||
-                    (owner!=null&&parts[0]!=owner))continue;
+                if(!ValidRecord(parts)||(owner!=null&&parts[0]!=owner))continue;
                 var h=GetBridge(tray,out var pid,out var bar,out int inner);
                 bool same=h!=0&&parts[1]==pid.ToString()&&parts[2]==h.ToString();
                 bool Matches(int n)=>n>0&&(parts[3]==n.ToString()||parts[4]==n.ToString());
                 if(same&&parts.Length==5&&inner<=64&&Matches(inner)){
                     // Recovery from pre-0.5.5: those versions moved the child.
-                    if(!Native.SetWindowPos(h,0,0,0,0,0,0x4015))continue;
+                    if(!Native.SetWindowPos(h,0,0,0,0,0,0x4015)){ok=false;continue;}
                 }else if(same&&parts.Length==10&&parts[5]=="tray"&&inner==0){
                     int gap=Distance(tray,bar);
                     if(Matches(gap)&&parts[6]==bar.L.ToString()&&parts[7]==bar.W.ToString()&&
                        parts[8]==bar.H.ToString()&&parts[9]==(bar.B+gap).ToString()){
                         var target=Shift(bar,gap);
-                        if(!Move(tray,target))continue;
+                        if(!Move(tray,target)){ok=false;continue;}
                         for(int i=0;i<15&&Native.GetWindowRect(tray,out bar)&&bar.T!=target.T;i++)Thread.Sleep(10);
-                        if(!Native.GetWindowRect(tray,out bar)||!bar.Equals(target))continue;
+                        if(!Native.GetWindowRect(tray,out bar)||!bar.Equals(target)){ok=false;continue;}
                     }
                 }
                 if(File.Exists(path)&&File.ReadAllText(path)==saved)File.Delete(path);
-            }catch(Exception e){Store.Log(e);}
+            }catch(Exception e){ok=false;Store.Log(e);}
         }
+        return ok;
     }
 }
