@@ -1,24 +1,25 @@
 #if QIGE_VIRTUAL
 using System.Reflection;
+using System.IO.MemoryMappedFiles;
 using System.Security.Cryptography;
 namespace QiGe;
 
-// Limit the presentation to cells that Explorer assigned to grouped paths.
+// Publish membership to the desktop view. Never cover or clip icon cells.
 // No substitute desktop, wallpaper window, global input handler or file move.
 internal sealed class VirtualIcons:IDisposable {
-    const string Library="QiGeIconDisplay.dll";
+    const string Library="QiGeIconView17.dll";
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
     static extern nint LoadLibraryEx(string file,nint reserved,uint flags);
     [DllImport(Library,ExactSpelling=true)] static extern nint QiGeListen(nint list,nint ticket);
     [DllImport(Library,ExactSpelling=true)] static extern int QiGeDisplayReady(nint list,nint ticket);
-    [DllImport(Library,ExactSpelling=true)] static extern int QiGeDisplayRegion(nint list,nint ticket,nint region);
     [DllImport(Library,ExactSpelling=true)] static extern void QiGeStopDisplay(nint list,nint ticket,nint link);
     [DllImport("user32.dll")] static extern bool UnhookWinEvent(nint hook);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern nint GetProp(nint window,string key);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool SetProp(nint window,string key,nint value);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern nint RemoveProp(nint window,string key);
     [DllImport("user32.dll")] static extern int GetWindowRgn(nint window,nint region);
     [DllImport("gdi32.dll")] static extern nint CreateRectRgn(int l,int t,int r,int b);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(nint obj);
-    [DllImport("gdi32.dll")] static extern bool PtInRegion(nint region,int x,int y);
-    [DllImport("gdi32.dll")] static extern int CombineRgn(nint result,nint a,nint b,int mode);
     [DllImport("shell32.dll",CharSet=CharSet.Unicode)]
     static extern void SHChangeNotify(uint kind,uint flags,string path,nint reserved);
 
@@ -34,21 +35,50 @@ internal sealed class VirtualIcons:IDisposable {
         if(h==0)throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         return h;
     });
+    const string Key="QiGe.Virtual0517.";
     nint ticket,list,link;
-    bool enabled,disposed,dirty,applied,attached;
-    int sample;
-    DesktopGlyph[] last=Array.Empty<DesktopGlyph>();
+    bool enabled,disposed,attached,dirty;
+    int failures;
+    uint sequence;
+    MemoryMappedFile? payload;
     HashSet<string> grouped=new(StringComparer.OrdinalIgnoreCase);
     internal string Status{get;private set;}="正在检查系统桌面。";
-    static HashSet<string> Members(Profile profile)=>profile.Tiles.Where(t=>!t.Mapped)
-        .SelectMany(t=>t.Paths).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    static HashSet<string> Members(Profile profile){
+        var roots=Files.Roots();
+        return profile.Tiles.Where(t=>!t.Mapped).SelectMany(t=>t.Paths)
+            .Where(p=>TileFiles.AtDesktop(p,roots)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
     internal void Start(nint handle)=>ticket=handle;
     internal void Update(Profile profile,bool active){
         if(disposed||ticket==0)return;
-        grouped=Members(profile);
+        var next=Members(profile);
+        dirty|=!next.SetEquals(grouped);
+        grouped=next;
         enabled=active&&grouped.Count!=0;
-        dirty=true;
+        if(!enabled)failures=0;
         Poll();
+    }
+    // Each revision gets its own immutable section. It disappears after
+    // the last handle closes, even if the process is terminated.
+    void Publish(){
+        if(grouped.Count>8192||grouped.Any(p=>p.Length==0||p.Length>32768||p.Contains('\0')))
+            throw new InvalidDataException("分组列表超出支持范围。");
+        string text=string.Join("\0",grouped)+"\0";
+        if(text.Length>1048576)throw new InvalidDataException("分组列表过长。");
+        var rev=++sequence;
+        var label=FormattableString.Invariant($@"Local\QiGe.Virtual0517.{unchecked((uint)ticket)}.{rev}");
+        var map=MemoryMappedFile.CreateNew(label,4L+text.Length*2L,MemoryMappedFileAccess.ReadWrite);
+        try{
+            using(var output=map.CreateViewStream())
+            using(var writer=new BinaryWriter(output,Encoding.Unicode)){
+                writer.Write(text.Length);
+                writer.Write(Encoding.Unicode.GetBytes(text));
+            }
+            if(!SetProp(ticket,Key+"Revision",(nint)rev))throw new IOException("无法更新桌面分组。");
+        }catch{map.Dispose();throw;}
+        var previous=payload;
+        payload=map;dirty=false;
+        previous?.Dispose();
     }
     static int Kind(nint hwnd){
         var r=CreateRectRgn(0,0,0,0);
@@ -57,8 +87,9 @@ internal sealed class VirtualIcons:IDisposable {
     }
     void Release(){
         if(attached)QiGeStopDisplay(list,ticket,link);
-        list=link=0;applied=attached=false;
-        last=Array.Empty<DesktopGlyph>();dirty=true;
+        if(ticket!=0)RemoveProp(ticket,Key+"Revision");
+        payload?.Dispose();payload=null;
+        list=link=0;attached=false;dirty=true;
     }
     internal void Poll(){
         if(disposed||ticket==0)return;
@@ -71,76 +102,46 @@ internal sealed class VirtualIcons:IDisposable {
                 }
             }
             if(!attached){
-                if(Kind(current)!=0){Status="检测到已有桌面显示区域，保留原设置。";return;}
+                if(failures>=3){Status="桌面视图不支持虚拟收纳，已恢复图标。暂停后恢复整理可重试。";return;}
+                if(Kind(current)!=0){Status="桌面已有裁剪设置，保留原生图标。";return;}
                 _=module.Value;
                 list=current;
                 link=QiGeListen(list,ticket);
-                if(link==0){Status="暂时保留原生图标，等待桌面可用。";return;}
-                attached=true;dirty=true;sample=0;
-                // Ask the shell to refresh just one icon's display metadata.
-                var first=grouped.FirstOrDefault(p=>DesktopStorage.Current.Personal(p)&&File.Exists(p));
-                if(first!=null)SHChangeNotify(0x2000,0x2005,first,0);
+                if(link==0){Status="等待桌面准备就绪。";return;}
+                attached=true;dirty=true;
+                // Trigger a single layout notification to establish the
+                // view thread's recovery timer, including folder-only groups.
+                var first=grouped.FirstOrDefault(p=>!p.StartsWith("::")&&TileFiles.Exists(p));
+                SHChangeNotify(0x2000,0x2005,first??Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),0);
             }
+            if(dirty)Publish();
             int alive=QiGeDisplayReady(list,ticket);
-            if(alive<0){Release();Status="显示组件已停止，保留原生图标。";return;}
-            if(alive==0){Status="等待资源管理器确认可自动还原，原生图标保持可见。";return;}
+            if(alive<0){
+                if(alive==-2)failures++;
+                Release();Status="桌面视图已变更，已请求还原图标。";return;
+            }
+            if(alive==0){Status="等待资源管理器确认可自动还原。";return;}
             if(link!=0){UnhookWinEvent(link);link=0;}
-            if(!dirty&&++sample%12!=0&&
-                !DesktopView.WithView(v=>DesktopSnapshot.ArrangementChanged(v,last,sample)))return;
-            var icons=DesktopSnapshot.Read();
-            if(!dirty&&icons.SequenceEqual(last))return;
-            if(!Native.GetWindowRect(list,out var bounds))throw new InvalidOperationException();
-            var metrics=DesktopView.ReadMetrics();
-            var count=Apply(icons,bounds,metrics);
-            last=icons;dirty=false;
-            Status=$"已虚拟收纳 {count} 项。原件留在桌面，暂停或退出即显示。";
+            if((long)GetProp(ticket,Key+"Applied")!=sequence){Status="正在更新桌面分组。";return;}
+            failures=0;
+            var count=(long)GetProp(ticket,Key+"Count");
+            Status=$"已虚拟收纳 {count} 项。入格项目不参与桌面排序和拖放。";
         }catch(Exception ex){
-            if(applied){QiGeDisplayRegion(list,ticket,0);applied=false;}
-            dirty=true;
+            if(attached)Release();
             if(Status!=ex.Message)Store.Log(ex);
             Status=ex.Message;
         }
     }
-    int Apply(DesktopGlyph[] icons,Native.RectI bounds,DesktopMetrics m){
-        var hidden=icons.Where(g=>grouped.Contains(g.Path)).ToArray();
-        if(hidden.Length==0){
-            if(applied)QiGeDisplayRegion(list,ticket,0);
-            applied=false;return 0;
-        }
-        int px=m.Pixels,dx=Math.Max(0,(m.StepX-px)/2),dy=Math.Max(1,m.Dpi/48);
-        var r=CreateRectRgn(0,0,bounds.W,bounds.H);
-        if(r==0)throw new InvalidOperationException("无法创建桌面显示区域。");
-        try{
-            foreach(var icon in hidden){
-                int x=icon.X-bounds.L-dx,y=icon.Y-bounds.T-dy;
-                var cell=CreateRectRgn(x,y,x+m.StepX,y+m.StepY);
-                if(cell==0)throw new InvalidOperationException("无法读取图标区域。");
-                try{if(CombineRgn(r,r,cell,4)<=1)throw new InvalidOperationException("桌面显示范围异常，已保留图标。");}
-                finally{DeleteObject(cell);}
-            }
-            foreach(var icon in icons.Where(g=>!grouped.Contains(g.Path))){
-                int x=icon.X-bounds.L+px/2,y=icon.Y-bounds.T+px/2;
-                if(x>=0&&x<bounds.W&&y>=0&&y<bounds.H&&!PtInRegion(r,x,y))
-                    throw new InvalidOperationException("图标重叠，已保留原生显示。");
-            }
-            if(list!=DesktopView.IconList()||QiGeDisplayRegion(list,ticket,r)==0)
-                throw new InvalidOperationException("桌面图标列表正在变化，稍后重试。");
-            r=0;applied=true;
-            return hidden.Length;
-        }finally{if(r!=0)DeleteObject(r);}
-    }
     internal static string Inspect(DesktopGlyph[] icons){
         var hwnd=DesktopView.IconList();
-        if(!Native.GetWindowRect(hwnd,out var bounds))return "No desktop list";
-        var region=CreateRectRgn(0,0,0,0);
-        try{
-            int kind=GetWindowRgn(hwnd,region),radius=DesktopView.ReadMetrics().Pixels/2;
-            var paths=File.Exists(Store.Config)?Members(Store.Read(Store.Config)):new HashSet<string>();
-            bool Inside(DesktopGlyph g)=>kind==0||PtInRegion(region,g.X-bounds.L+radius,g.Y-bounds.T+radius);
-            var cells=icons.Where(g=>paths.Contains(g.Path)).ToArray();
-            var loose=icons.Except(cells).ToArray();
-            return $"Virtual region={kind} grouped={cells.Length} hidden={cells.Count(g=>!Inside(g))} loose={loose.Length} visible={loose.Count(Inside)}";
-        }finally{DeleteObject(region);}
+        var paths=File.Exists(Store.Config)?Members(Store.Read(Store.Config)):new HashSet<string>();
+        paths.IntersectWith(Files.Desktop(false).Concat(paths.Where(p=>p.StartsWith("::")).ToArray()));
+        int residual=icons.Count(g=>paths.Contains(g.Path));
+        var owner=GetProp(hwnd,Key+"Ready");
+        var held=owner==0?0:(long)GetProp(owner,Key+"Count");
+        var missing=Files.Desktop(false).Except(paths,StringComparer.OrdinalIgnoreCase)
+            .Except(icons.Select(i=>i.Path),StringComparer.OrdinalIgnoreCase).Count();
+        return $"Virtual region={Kind(hwnd)} grouped={paths.Count} detached={held} residual={residual} loose={icons.Length-residual} missingLoose={missing}";
     }
     public void Dispose(){
         if(disposed)return;

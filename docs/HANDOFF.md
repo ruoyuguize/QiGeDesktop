@@ -2,9 +2,9 @@
 
 [项目首页](../README.md) · [使用说明](USAGE.md) · [开发入口](DEVELOPMENT.md) · [回归清单](TESTING.md) · [Wallpaper Engine 实机记录](HOME-TEST.md)
 
-## 试用 0.5.16
+## 试用 0.5.17
 
-从 [v0.5.16 预发布页](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.5.16) 下载便携版和可选的壁纸计数页。正常退出原有整理软件，将便携版完整解压到单独目录。请先阅读[切换说明](VIRTUAL-0516.md)。个人布局不随安装包或 Git 仓库跨电脑同步。开发时使用 `v0.5.16` 标签和 `build-virtual.ps1`，默认构建仍为 0.5.15。
+从 [v0.5.17 预发布页](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.5.17) 下载便携版和可选的壁纸计数页。正常退出原有整理软件，将便携版完整解压到单独目录。请先阅读[切换说明](VIRTUAL-0517.md)。首次启动优先继承本机 0.5.16 的布局和偏好，个人布局不随压缩包或 Git 仓库跨电脑同步。开发时使用 `v0.5.17` 标签和 `build-virtual.ps1`，默认构建仍为 0.5.15。
 
 ## 复现 0.5.12 稳定发布
 

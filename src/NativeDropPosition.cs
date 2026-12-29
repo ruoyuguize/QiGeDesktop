@@ -8,6 +8,15 @@ internal static class NativeDropPosition {
     const uint AutoArrange=1,NoIcons=0x1000,AllView=2;
     const uint PositionItem=0x80,NoTakeFocus=0x40000000;
     static readonly object gate=new();
+#if QIGE_VIRTUAL
+    // Explorer can re-enumerate multiple returning virtual items over several
+    // passes. Keep the common fast path and allow two seconds for slower views.
+    const int PlacementTimeout=3000;
+    static readonly int[] RetryDelays={80,160,320,400,600,700};
+#else
+    const int PlacementTimeout=1500;
+    static readonly int[] RetryDelays={80,160,320};
+#endif
     [DllImport("user32.dll")]
     static extern bool ClientToScreen(nint window,ref Native.Pt point);
 
@@ -27,12 +36,12 @@ internal static class NativeDropPosition {
             var pointer=new Point(cursor.X,cursor.Y);
             var area=Forms.Screen.FromPoint(pointer).WorkingArea;
             if(!area.Contains(pointer))return;
-            var deadline=Platform.GetTickCount64()+1500;
+            var deadline=Platform.GetTickCount64()+PlacementTimeout;
             // The file can already exist while DefView is still processing
             // change notifications. Do not wait on the UI or force F5.
             var thread=new Thread(()=>{
                 try{
-                    foreach(var wait in new[]{80,160,320}){
+                    foreach(var wait in RetryDelays){
                         Thread.Sleep(wait);
                         lock(gate){
                             if(app.Dispatcher.HasShutdownStarted||Platform.GetTickCount64()>deadline)return;
@@ -81,8 +90,13 @@ internal static class NativeDropPosition {
             view.ItemCount(AllView,out int after);
             view.GetCurrentFolderFlags(out uint current);
             Native.Pt check=default;
-            if(count!=after||current!=flags||list!=DesktopView.IconList()||!ClientToScreen(list,ref check)||
+            if(current!=flags||list!=DesktopView.IconList()||!ClientToScreen(list,ref check)||
                check.X!=origin.X||check.Y!=origin.Y||!RecycleBin.Matches(paths,stamps)||Platform.GetTickCount64()>deadline)return true;
+#if QIGE_VIRTUAL
+            if(count!=after)return false; // View still changing, no placement issued.
+#else
+            if(count!=after)return true;
+#endif
             view.SelectPos((uint)ids.Length,ids,points,PositionItem|NoTakeFocus);
             return true;
         }finally{foreach(var id in ids)Marshal.FreeCoTaskMem(id);}
@@ -106,6 +120,10 @@ internal static class NativeDropPosition {
 
 #if QIGE_CHECKS
     internal static void Checks(Action<bool,string> expect){
+#if QIGE_VIRTUAL
+        expect(RetryDelays[0]<=80&&RetryDelays.Sum()>=2000&&RetryDelays.Sum()<PlacementTimeout,
+            "虚拟拖出保留首次快速落位，并为原生视图异步恢复预留二次枚举时间");
+#endif
         var metrics=DesktopMetrics.FromShell(48,96,76,100,4);
         var area=new Area(-1520,-120,760,600);
         var origin=new Native.Pt(-1520,-120);

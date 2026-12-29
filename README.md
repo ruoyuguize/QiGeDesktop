@@ -1,12 +1,14 @@
 # 栖格桌面 · QiGe Desktop
 
+**[下载 0.5.17 虚拟收纳测试版和壁纸计数页](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.5.17)**　·　[试用与切换](docs/VIRTUAL-0517.md)　·　[Wallpaper Engine 实测步骤](docs/HOME-TEST.md)
+
+0.5.17 将入格项目暂时移出 Windows 桌面视图，原件保留在桌面目录，原位置可以接收拖放。格外图标可以独立排序。真实互动壁纸的点击和拖动仍待实测。使用 `build-virtual.ps1` 单独构建。
+
 **Windows 11 x64 · 0.5.15**　把桌面文件、文件夹和快捷方式收到可折叠的格子里。格子外保留 Windows 原生桌面的点击、框选、粘贴和排序。格子使用独立小窗口，为 Wallpaper Engine 留出可交互空间。
 
 **[下载已发布的安装版或便携版](https://github.com/ruoyuguize/QiGeDesktop/releases/latest)**　·　[使用与恢复](docs/USAGE.md)　·　[换电脑接手](docs/HANDOFF.md)　·　[版本记录](CHANGELOG.md)
 
-**[下载 0.5.16 虚拟收纳测试版和壁纸计数页](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.5.16)**　·　[试用与切换](docs/VIRTUAL-0516.md)　·　[Wallpaper Engine 实测步骤](docs/HOME-TEST.md)
-
-0.5.16 便携测试版将原件留在桌面，使用独立布局。下方的收纳目录和安装说明适用于 0.5.15。正式发布版下载入口仍指向最近一次稳定发布。
+下方的收纳目录和安装说明适用于 0.5.15。正式发布版下载入口仍指向最近一次稳定发布。
 
 ## 开始使用
 

@@ -6,23 +6,48 @@ internal static class VirtualProfile {
     static string Home=>Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     internal static string SourceDir=>Path.Combine(Home,".QiGeDesktop");
     internal static string SourceJournal=>Path.Combine(SourceDir,"desktop-return.json");
-    internal static string PreviewDir=>Path.Combine(Home,".QiGeDesktop-Preview-0516");
+    static string PreviousDir=>Path.Combine(Home,".QiGeDesktop-Preview-0516");
+    internal static string PreviewDir=>Path.Combine(Home,".QiGeDesktop-Preview-0517");
 
     // Run only after winning the single-instance mutex. All subsequent saves,
     // undo snapshots, taskbar state and audio preferences use the preview root.
     internal static void Initialize(){
         Store.Dir=PreviewDir;
-        Seed(SourceDir,Store.Dir,DesktopStorage.Current);
+        Seed(SourceDir,Store.Dir,DesktopStorage.Current,PreviousDir);
     }
 
-    internal static void Seed(string sourceDir,string previewDir,DesktopStorage storage){
-        if(Profile.Eq(Platform.TrimEnd(Path.GetFullPath(sourceDir)),Platform.TrimEnd(Path.GetFullPath(previewDir))))
-            throw new IOException("测试版与正式版必须使用不同的配置目录。");
+    internal static void Seed(string sourceDir,string previewDir,DesktopStorage storage,string? previousDir=null){
+        bool SameDirectory(string path)=>Profile.Eq(Platform.TrimEnd(Path.GetFullPath(path)),Platform.TrimEnd(Path.GetFullPath(previewDir)));
+        if(SameDirectory(sourceDir)||previousDir!=null&&SameDirectory(previousDir))
+            throw new IOException("新测试版必须使用独立的配置目录。");
         var folder=Directory.CreateDirectory(previewDir);
         if((folder.Attributes&FileAttributes.ReparsePoint)!=0)
             throw new IOException("测试版配置目录不能是重解析点。");
         var layout=Path.Combine(previewDir,"layout.json");
         if(File.Exists(layout)||File.Exists(layout+".bak"))return;
+
+        // A virtual profile already refers to the original paths. Do not run
+        // the physical-storage journal conversion on it or inherit live state.
+        if(previousDir!=null){
+            var previous=Path.Combine(previousDir,"layout.json");
+            var backup=previous+".bak";
+            if(File.Exists(previous)||File.Exists(backup)){
+                if(!File.Exists(previous))previous=backup;
+                try{Store.Read(previous);}
+                catch(Exception e)when((e is JsonException or InvalidDataException)&&previous!=backup&&File.Exists(backup)){
+                    Store.Read(backup);
+                    previous=backup;
+                }
+                foreach(var name in new[]{"taskbar.json","audio.json","before-sort.json"}){
+                    var from=Path.Combine(previousDir,name);
+                    var to=Path.Combine(previewDir,name);
+                    if(File.Exists(from)&&!File.Exists(to))CopySnapshot(from,to);
+                }
+                // Write last so a failed first launch can safely retry.
+                CopySnapshot(previous,layout);
+                return;
+            }
+        }
 
         var source=Path.Combine(sourceDir,"layout.json");
         if(!File.Exists(source)&&File.Exists(source+".bak"))
@@ -43,6 +68,14 @@ internal static class VirtualProfile {
             Store.WriteText(to,data);
         }
         Store.Save(initial,layout);
+    }
+
+    static void CopySnapshot(string source,string destination){
+        var temp=destination+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{
+            File.WriteAllBytes(temp,File.ReadAllBytes(source));
+            File.Move(temp,destination);
+        }finally{if(File.Exists(temp))File.Delete(temp);}
     }
 
     internal static Profile Import(Profile profile,string sourceJournal)=>

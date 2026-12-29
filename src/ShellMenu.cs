@@ -518,8 +518,13 @@ internal static class ShellMenu {
                 item.BindToHandler(0,ref handler,ref iid,out var single);
                 return single;
             }
+#if !QIGE_VIRTUAL
             var roots=Files.Roots();
-            return paths.All(p=>TileFiles.AtDesktop(p,roots))?DesktopMenu(paths,hwnd):TileMenu(paths,hwnd,tileView.Open());
+            if(paths.All(p=>TileFiles.AtDesktop(p,roots)))return DesktopMenu(paths,hwnd);
+#endif
+            // Grouped desktop items can be absent from the live desktop view.
+            // Resolve the whole mixed selection from the originals instead.
+            return TileMenu(paths,hwnd,tileView.Open());
         }
         // Track the native HMENU on the actual owner's input thread. Forward
         // callbacks synchronously: DRAWITEMSTRUCT pointers expire on return.

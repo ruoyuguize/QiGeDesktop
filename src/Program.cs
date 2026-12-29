@@ -52,7 +52,7 @@ internal sealed class Program {
             app.DispatcherUnhandledException+=(_,e)=>{Store.Log(e.Exception);e.Handled=true;Warn("遇到异常，已保存诊断信息，将退出并恢复桌面。\n"+e.Exception.Message);app.Shutdown(2);};
             using var mutex=new Mutex(true,@"Local\QiGe.Desktop.V1",out var first);
 #if QIGE_VIRTUAL
-            using var preview=new Mutex(false,@"Local\QiGe.Desktop.Virtual0516",out var previewFirst);
+            using var preview=new Mutex(false,@"Local\QiGe.Desktop.Virtual0517",out var previewFirst);
             if(!first&&previewFirst){
                 if(!args.Contains("--quit"))Warn("请先正常退出正式版栖格桌面，待桌面原件归还后再启动虚拟收纳测试版。");
                 return 3;
@@ -620,7 +620,6 @@ internal sealed partial class Manager: IDisposable {
 #if QIGE_VIRTUAL
             foreach(var path in paths)
                 if(tile.Paths.Contains(path,StringComparer.OrdinalIgnoreCase))Config.RemoveRef(tile,path);
-            if(!Preview&&cursor is {} point)NativeDropPosition.Schedule(paths,point);
 #else
             if(Preview){
                 foreach(var path in paths)
@@ -631,6 +630,9 @@ internal sealed partial class Manager: IDisposable {
             }
 #endif
             if(before!=tile.Paths.Count)ReferencesChanged(new[]{tile});
+#if QIGE_VIRTUAL
+            if(!Preview&&before!=tile.Paths.Count&&cursor is {} point)NativeDropPosition.Schedule(paths,point);
+#endif
             return true;
         }catch(Exception e){Warn(e.Message);return false;}
     }
