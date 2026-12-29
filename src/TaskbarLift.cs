@@ -105,14 +105,13 @@ internal sealed partial class TaskbarLift {
             if(mine!=0&&Restore())live=Shift(bar,measured);
             return Math.Max(0,Distance(tray,live));
         }
-        lease.Prepare();
-        if(!lease.GuardReady){LayoutGuard.Stop();StopWatching();return measured;}
+        // The marker below is consumed on normal exit or by the next launch.
         if(!Native.IsWindowVisible(h)){LayoutGuard.Stop();Unsupported=true;return measured;}
         if(mine!=0&&mine!=h)LayoutGuard.Stop();
         // Subscribe before the first actual lift, so the first user click
         // is protected too. The normal observer remains the fallback.
         if(preventRedock&&protect)LayoutGuard.Prepare(tray,desired);
-        if(measured==desired&&!restoring&&mine==h&&markerOwner==lease.GuardKey){
+        if(measured==desired&&!restoring&&mine==h&&markerOwner==lease.OwnerKey){
             previous=0;Watch(protect);return measured;
         }
         var target=Shift(bar,measured-desired);
@@ -121,11 +120,11 @@ internal sealed partial class TaskbarLift {
         // Refresh the recovery record if Explorer recreated the bridge or
         // our guard was replaced. Do not re-position an already aligned tray.
         int prior=measured==0&&mine!=0?requested:measured;
-        if(mine!=h||markerOwner!=lease.GuardKey||desired!=requested||!Owned(pid,bar,measured))
+        if(mine!=h||markerOwner!=lease.OwnerKey||desired!=requested||!Owned(pid,bar,measured))
             TaskbarOptions.Write(FileFor(tray),
-                $"{lease.GuardKey}|{pid}|{h}|{desired}|{prior}|tray|{bar.L}|{bar.W}|{bar.H}|{screen.Bottom}");
+                $"{lease.OwnerKey}|{pid}|{h}|{desired}|{prior}|tray|{bar.L}|{bar.W}|{bar.H}|{screen.Bottom}");
         if((restoring||measured!=desired)&&!Move(tray,target)){LayoutGuard.Stop();Unsupported=true;return measured;}
-        origin=Shift(bar,measured);shell=pid;markerOwner=lease.GuardKey;
+        origin=Shift(bar,measured);shell=pid;markerOwner=lease.OwnerKey;
         mine=h;previous=prior;requested=desired;requestedAt=Platform.GetTickCount64();restoring=false;
         Watch(protect);
         live=target;

@@ -359,7 +359,12 @@ internal static class Checks {
                     "设置中无重复图标开关，页面 "+page);
             if(page==1)
                 expect(!Children<ComboBox>(content).Any(c=>AutomationProperties.GetName(c)=="桌面图标自动排序")&&
+#if QIGE_VIRTUAL
+                    Children<TextBlock>(content).Any(t=>t.Text=="虚拟收纳")&&
+                    !Children<TextBlock>(content).Any(t=>t.Text=="桌面收纳目录"),"虚拟版保留原生桌面，只显示引用说明和状态入口");
+#else
                     Children<TextBlock>(content).Any(t=>t.Text=="桌面收纳目录"),"保留 Windows 原生桌面，只设置格内选项和收纳目录");
+#endif
             if(page==Settings.StylePage){
                 var colors=Children<Button>(content).Where(c=>ToneNames.Contains(AutomationProperties.GetName(c))).ToArray();
                 expect(colors.Length==Tones.Length&&colors.All(c=>Math.Abs(c.ActualHeight-c.ActualWidth)<1.1&&c.ActualWidth>=28),
@@ -535,7 +540,7 @@ internal static class Checks {
         TileFiles.LegacyRoot=Path.Combine(work,"旧格子");
         if(Environment.GetCommandLineArgs().Contains(ProbeSwitch))return NativePopupChild(app,output,work);
         var log=Path.Combine(output,"verification.txt");
-        File.WriteAllText(log,"栖格桌面 0.5.12    "+DateTime.Now+"\n");
+        File.WriteAllText(log,"栖格桌面 "+typeof(Checks).Assembly.GetName().Version+"    "+DateTime.Now+"\n");
         int failures=0;
         void Report(string line)=>File.AppendAllText(log,line+Environment.NewLine);
         void Expect(bool success,string name){Report((success?"PASS ":"FAIL ")+name);if(!success)failures++;}
@@ -556,6 +561,9 @@ internal static class Checks {
             FileClipboardChecks.Run(work,Expect);
             ItemRenameChecks.Run(Expect,work);
             DesktopStorageChecks.Run(work,Expect);
+#if QIGE_VIRTUAL
+            VirtualProfileChecks.Run(work,Expect);
+#endif
             Expect(Manager.InSelection(false,true,ModifierKeys.None)&&!Manager.InSelection(true,false,ModifierKeys.None),
                 "普通框选随选择范围收缩");
             Expect(Manager.InSelection(true,false,ModifierKeys.Shift)&&Manager.InSelection(false,true,ModifierKeys.Shift),

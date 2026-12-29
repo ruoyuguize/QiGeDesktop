@@ -28,12 +28,17 @@ internal sealed class Program {
     [STAThread]
     public static int Main(string[] args){
         try{
-            if(args.Length>0&&args[0]=="--guard")return IconLease.Guard(args);
+#if QIGE_VIRTUAL
+            Store.Dir=VirtualProfile.PreviewDir;
+#endif
             if(args.Contains("--probe-readonly")) {
                 var icons=DesktopSnapshot.Read();
                 var missing=Files.Desktop(false).Except(icons.Select(i=>i.Path),StringComparer.OrdinalIgnoreCase).Count();
                 File.WriteAllText(args.Last(),"DesktopHost = "+(Native.DesktopHost()!=0)+"\nFWF_NOICONS = "+DesktopView.LegacyHidden()+"\nNativeListVisible = "+Native.IsWindowVisible(DesktopView.IconList())+"\nTencent = "+Native.Tencent+"\nScreens = "+Forms.Screen.AllScreens.Length+"\nIconPixels = "+DesktopView.ReadMetrics().Pixels+"\nMenu = "+Native.HasMenu+"\nWallpaper = "+Native.Wallpaper+"\nShell = "+icons.Length+" Missing = "+missing+"\nCoordinates = "+string.Join(", ",icons.Take(6).Select(i=>$"({i.X},{i.Y})")));
                 File.AppendAllText(args.Last(),Environment.NewLine+"NativeListClipped = "+DesktopView.IsClipped(DesktopView.IconList())+Environment.NewLine+Native.TileStatus()+Environment.NewLine);
+#if QIGE_VIRTUAL
+                File.AppendAllText(args.Last(),VirtualIcons.Inspect(icons)+Environment.NewLine);
+#endif
                 if(args.Contains("--icons"))File.AppendAllText(args.Last(),InspectIcons(icons));
                 return 0;
             }
@@ -46,6 +51,13 @@ internal sealed class Program {
 #endif
             app.DispatcherUnhandledException+=(_,e)=>{Store.Log(e.Exception);e.Handled=true;Warn("遇到异常，已保存诊断信息，将退出并恢复桌面。\n"+e.Exception.Message);app.Shutdown(2);};
             using var mutex=new Mutex(true,@"Local\QiGe.Desktop.V1",out var first);
+#if QIGE_VIRTUAL
+            using var preview=new Mutex(false,@"Local\QiGe.Desktop.Virtual0516",out var previewFirst);
+            if(!first&&previewFirst){
+                if(!args.Contains("--quit"))Warn("请先正常退出正式版栖格桌面，待桌面原件归还后再启动虚拟收纳测试版。");
+                return 3;
+            }
+#endif
             using var wake=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\QiGe.Desktop.OpenSettings");
             using var exit=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\QiGe.Desktop.Quit");
             if(!first&&Mutex.TryOpenExisting(@"Local\QiGe.Desktop.Preview050",out var previewInstance)){
@@ -57,47 +69,47 @@ internal sealed class Program {
                 }
                 return 0;
             }
-            if(args.Contains("--quit")){
+            if(args.Contains("--quit")||(args.Contains("--restore")&&!first)){
                 if(!first)exit.Set();
                 return 0;
             }
             if(!first){if(!args.Contains("--startup"))wake.Set();return 0;}
+#if QIGE_VIRTUAL
+            if(args.Contains("--restore"))return 0;
+            VirtualProfile.Initialize();
+#else
             if(args.Contains("--restore")){
+                int failed=DesktopSession.Current.Restore();
+                TaskbarLift.Recover(null);
+                TaskbarSession.Restore(null);
                 if(!IconLease.Recover())Warn("自动恢复未成功，请右键桌面，选择“查看”中的“显示桌面图标”。");
+                if(failed!=0){
+                    Warn("部分原件未能放回个人桌面，请检查收纳目录和布局文件。\n"+DesktopStorage.Root);
+                    return 2;
+                }
                 return 0;
             }
             Store.Migrate();
+#endif
             using var manager=new Manager(wake,exit:exit);
             app.Startup+=(_,_)=>manager.Start(args.Contains("--settings"));
             app.SessionEnding+=(_,_)=>manager.SaveLayout();
-            app.Exit+=(_,_)=>manager.SaveLayout();
+            app.Exit+=(_,e)=>manager.OnApplicationExit(e.ApplicationExitCode);
             return app.Run();
         } catch(Exception ex) {
             Store.Log(ex);
             if(args.Contains("--verify")||args.Contains("--probe-readonly")){
                 File.WriteAllText(args.Last()+".error.txt",ex.ToString());return 2;
             }
-            if(!args.Contains("--guard"))Warn("无法继续运行。\n"+ex.Message);
+            Warn("无法继续运行。\n"+ex.Message);
             return 1;
         }
     }
 }
 
-// Only previous releases created restore-icons.pending. Keep recovery for
-// upgrades. The guard also restores native icon offsets after an unexpected exit.
-internal sealed class IconLease:IDisposable {
-    Process? guard;
-    string? key;
-    EventWaitHandle? ready;
-    internal string? GuardKey=>key;
-    internal bool GuardReady=>guard is {HasExited:false}&&ready?.WaitOne(0)==true;
-    internal void Prepare(){
-        if(guard is {HasExited:false})return;
-        guard?.Dispose();ready?.Dispose();
-        key=Guid.NewGuid().ToString("N");
-        ready=new EventWaitHandle(false,EventResetMode.ManualReset,@"Local\QiGeReady"+key);
-        guard=Process.Start(new ProcessStartInfo(Native.Exe,"--guard "+Platform.GetCurrentProcessId()+" "+key){UseShellExecute=false});
-    }
+// Older releases used restore-icons.pending. Keep the reader for upgrades.
+internal sealed class IconLease {
+    internal string OwnerKey {get;}=Guid.NewGuid().ToString("N");
     internal static bool Recover(string? value=null)=>RestoreMarker(value,DesktopView.LegacyHidden,DesktopView.RestoreList,DesktopView.RestoreClippedList);
     internal static bool RestoreMarker(string? value,Func<bool?,bool> access,Func<nint,uint,bool>? restoreList=null,Func<nint,uint,bool>? restoreClip=null){
         if(!File.Exists(Store.Recovery))return true;
@@ -117,27 +129,20 @@ internal sealed class IconLease:IDisposable {
             return true;
         }catch(Exception ex){Store.Log(ex);return false;}
     }
-    internal static int Guard(string[] a){
-        if(a.Length!=3||!Guid.TryParseExact(a[2],"N",out _))return 1;
-        using var parent=Process.GetProcessById(int.Parse(a[1]));
-        if(!Profile.Eq(parent.MainModule?.FileName??"",Native.Exe))return 1;
-        using(var ready=EventWaitHandle.OpenExisting(@"Local\QiGeReady"+a[2]))ready.Set();
-        parent.WaitForExit();
-        // The taskbar feature also works when the user has no grouped icons.
-        TaskbarLift.Recover(a[2]);
-        TaskbarSession.Restore(a[2]);
-        for(int n=0;n<20;n++){if(Recover(a[2]))return 0;Thread.Sleep(750);}
-        return 2;
-    }
-    public void Dispose(){ready?.Dispose();guard?.Dispose();}
 }
 
 internal sealed partial class Manager: IDisposable {
+#if QIGE_VIRTUAL
+    readonly VirtualIcons virtualIcons=new();
+    internal string VirtualStatus=>virtualIcons.Status;
+#endif
     internal Profile Config;
     internal Settings? Settings;
     internal readonly List<TileWindow> Windows=new();
     internal bool Hidden{get;private set;}
     internal bool Paused{get;private set;}
+    internal bool RecoveredOnLaunch{get;private set;}
+    internal bool ReturnIncomplete{get;private set;}
     internal bool HotkeyOK{get;private set;}
     internal bool Conflict{get;private set;}
     internal readonly bool Preview;
@@ -167,12 +172,23 @@ internal sealed partial class Manager: IDisposable {
         if(!Preview&&!IconLease.Recover()){Paused=true;Warn("上次桌面未恢复，请先在系统桌面上检查“显示桌面图标”。");}
         Conflict=Native.Tencent;Paused|=Conflict;
         if(!Preview){
+#if !QIGE_VIRTUAL
+            var session=DesktopSession.Current;
+            RecoveredOnLaunch=session.Interrupted();
+            session.Claim(lease.OwnerKey);
+            Paused|=RecoveredOnLaunch;
+            if(Paused)ReturnForPause(true);
+            else CollectReturnedItems();
             if(Config.RepairShortcutReferences())Changed();
             try{if(TileFiles.AdoptLegacy(Config))Changed();}catch(Exception ex){Store.Log(ex);Warn("旧版存储未能完整读取，原件仍保留在 "+TileFiles.LegacyRoot);}
+#endif
             DesktopLayout=DesktopView.ReadMetrics();
         }
         var param=new HwndSourceParameters("QiGe 控制"){ParentWindow=new IntPtr(-3),Width=0,Height=0,WindowStyle=0};
         channel=new HwndSource(param);
+#if QIGE_VIRTUAL
+        if(!Preview)virtualIcons.Start(channel.Handle);
+#endif
         channel.AddHook((nint h,int msg,nint w,nint l,ref bool handled)=>{
             if(msg==0x312&&Audio.Recording is {} record){
                 // Own registered keys arrive here instead of WPF PreviewKeyDown.
@@ -237,6 +253,9 @@ internal sealed partial class Manager: IDisposable {
     }
     internal void Rebuild(){
         foreach(var w in Windows)w.Close();Windows.Clear();StopWatch();
+#if QIGE_VIRTUAL
+        if(!Preview)virtualIcons.Update(Config,!Paused&&!Hidden&&!quitting);
+#endif
         if(Paused||Preview)return;
         host=Native.DesktopHost();
         foreach(var t in Config.Tiles){
@@ -326,10 +345,16 @@ internal sealed partial class Manager: IDisposable {
                 var files=Files.Desktop(false).Where(p=>incoming.Contains(p)&&storage.Personal(p)&&
                     !p.EndsWith(".tmp",StringComparison.OrdinalIgnoreCase)&&Profile.ReplacementSource(p)==null).ToArray();
                 incoming.Clear();
+#if QIGE_VIRTUAL
+                var known=Config.Tiles.SelectMany(t=>t.Paths).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var moved=Config.Classify(files)>0?files.Where(p=>!known.Contains(p)&&Config.Tiles.Any(t=>t.Paths.Contains(p))).ToArray():Array.Empty<string>();
+                if(moved.Length!=0)Changed();
+#else
                 var moved=storage.Apply(Config,batch=>{
                     var known=Config.Tiles.SelectMany(t=>t.Paths).ToHashSet(StringComparer.OrdinalIgnoreCase);
                     if(Config.Classify(files)>0)batch.Collect(Config,files.Where(p=>!known.Contains(p)&&Config.Tiles.Any(t=>t.Paths.Contains(p))));
                 },p=>Store.Save(p));
+#endif
                 if(moved.Length!=0){
                     foreach(var t in Config.Tiles.Where(t=>t.Paths.Intersect(moved,StringComparer.OrdinalIgnoreCase).Any()))folderChanges.Add(t);
                     Watch();Settings?.RefreshCounts();
@@ -340,6 +365,9 @@ internal sealed partial class Manager: IDisposable {
         incoming.Clear();
         foreach(var w in Windows)if(folderChanges.Contains(w.Tile))w.Refresh();
         folderChanges.Clear();
+#if QIGE_VIRTUAL
+        if(full&&!Preview)virtualIcons.Update(Config,!Paused&&!Hidden&&!quitting);
+#endif
         if(full)Settings?.RefreshCounts();
     }
     readonly List<nint> band=new();
@@ -361,8 +389,11 @@ internal sealed partial class Manager: IDisposable {
         }finally{layering=false;}
     }
     void Poll(){
+#if QIGE_VIRTUAL
+        if(!Preview)virtualIcons.Poll();
+#endif
         if(Deleting)return;
-        if(exit?.WaitOne(0)==true){Quit();return;}
+        if(exit?.WaitOne(0)==true){Quit(false);return;}
         if(wake?.WaitOne(0)==true)ShowSettings();
         if(++pollCount%4==0){
             Taskbar.Check();
@@ -374,7 +405,10 @@ internal sealed partial class Manager: IDisposable {
             }
             if(pollCount==4&&!Preview&&!Paused&&!Hidden&&!ShellMenu.Showing)_=ShellMenu.WarmAsync();
             bool conflict=Native.Tencent;
-            if(conflict&&!Conflict&&!Paused)Pause();
+            if(conflict&&!Paused){
+                if(DesktopBusy)return;
+                Pause();
+            }
             if(conflict!=Conflict){Conflict=conflict;Settings?.Reload();}
         }
         if(Paused)return;
@@ -391,36 +425,85 @@ internal sealed partial class Manager: IDisposable {
         if(Deleting)return;
         if(Paused){ShowSettings();return;}
         Hidden=!Hidden;
+#if QIGE_VIRTUAL
+        if(!Preview)virtualIcons.Update(Config,!Hidden&&!Paused);
+#endif
         if(Hidden)foreach(var w in Windows)w.Hide();else Layer();
         Settings?.Reload();
     }
+    bool DesktopBusy=>Deleting||draggingItem||ShellMenu.Showing||Windows.Any(w=>w.IsBusy);
     internal void Pause(){
+        if(quitting)return;
+        if(DesktopBusy){Warn("请先结束拖动、编辑或菜单操作，再切换整理状态。");return;}
         Conflict=Native.Tencent;
         if(Paused&&Conflict){Warn("请先从腾讯桌面整理的托盘菜单退出，再点击恢复。");return;}
-        Hidden=false;Paused=!Paused;Rebuild();Settings?.Reload();
+        if(!Paused){
+            SaveLayout();
+            if(dirty){Warn("布局保存失败，已取消暂停。请检查配置目录是否可写。");return;}
+            // Close the tiles and detach watchers before returning any files.
+            // Otherwise auto-sort can mistake them for new arrivals.
+            Hidden=false;Paused=true;
+            Rebuild();
+#if !QIGE_VIRTUAL
+            if(!Preview)ReturnForPause(false);
+#endif
+        }else{
+#if !QIGE_VIRTUAL
+            if(!Preview)CollectReturnedItems();
+#endif
+            RecoveredOnLaunch=false;ReturnIncomplete=false;
+            Paused=false;Hidden=false;
+            Rebuild();
+        }
+        Settings?.Reload();
+    }
+    void ReturnForPause(bool fromDisk){
+        var session=DesktopSession.Current;
+        int failed=fromDisk?session.Recover(lease.OwnerKey):session.Suspend(lease.OwnerKey,Config);
+        ReturnIncomplete=failed!=0;
+        if(ReturnIncomplete)Warn("部分原件未能放回个人桌面，请检查文件占用和收纳目录。\n"+DesktopStorage.Root);
+    }
+    void CollectReturnedItems(){
+        // Complete the round trip before desktop watchers and auto-sort start.
+        if(DesktopSession.Current.Collect(lease.OwnerKey,Config)!=0)
+            Warn("部分原件未能收回，请检查个人桌面和收纳目录。同名文件均已保留。\n"+DesktopStorage.Root);
     }
     internal void Arrange(){
+        if(Paused)return;
         var all=Files.Desktop(false);var next=System.Text.Json.JsonSerializer.Deserialize<Profile>(System.Text.Json.JsonSerializer.Serialize(Config))!;
         var known=Config.Tiles.SelectMany(t=>t.Paths).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var files=all.Where(p=>!known.Contains(p)).ToArray();
         if(files.Length==0){Warn("没有待整理的桌面项目。");return;}
         next.Classify(files,true);
+#if QIGE_VIRTUAL
+        if(!Ask("将 "+files.Length+" 个桌面项目按规则加入虚拟格子？原件位置不变。"))return;
+#else
         int shared=files.Count(DesktopStorage.Current.Common);
         if(!Ask("将 "+files.Length+" 个桌面原件移入收纳目录，文件路径会变化。含 "+shared+" 个公共项目，移走后其他账户也将看不到这些桌面图标。\n\n"+string.Join("\n",next.Tiles.Where(t=>!t.Mapped).Select(t=>t.Title+"    "+t.Paths.Count+" 项"))+"\n\n确定应用吗？"))return;
+#endif
+        if(Paused)return;
         try{
             Store.Save(Config,Store.Last);
+#if !QIGE_VIRTUAL
             DesktopStorage.Current.Apply(next,batch=>batch.Collect(next,files),p=>Store.Save(p));
+#endif
             Config=next;Commit();
         }catch(Exception e){Warn(e.Message);}
     }
     internal void Undo(){
+        if(Paused)return;
         if(!Ask("恢复上次整理前的格子和设置？整理后的布局更改将被替换，源文件不会改变。"))return;
         LoadLayout(Store.Read(Store.Last));
     }
     internal void LoadLayout(Profile next){
+        if(Paused)return;
         next.RepairShortcutReferences();
+#if QIGE_VIRTUAL
+        next=VirtualProfile.Import(next,VirtualProfile.SourceJournal);
+#else
         TileFiles.AdoptLegacy(next);
         DesktopStorage.Current.Reconcile(next,Config);
+#endif
         Config=next;RegisterKey();Commit();
     }
     void Commit(){Changed();Rebuild();Settings?.Reload();}
@@ -455,7 +538,13 @@ internal sealed partial class Manager: IDisposable {
         t.Title=title;Changed();Windows.FirstOrDefault(w=>w.Tile==t)?.StyleChanged();Settings?.Reload();
     }
     internal void Remove(Tile t){
+        if(Paused&&!t.Mapped)return;
+#if QIGE_VIRTUAL
+        if(!Ask("移除“"+t.Title+"”？仅解除分组，原件位置不变。"))return;
+#else
         if(!Ask("移除“"+t.Title+"”？"+(t.Mapped?"映射目录保持不变。":"收纳的原件将移回桌面，其他引用将解除。公共桌面写入受限时会移回个人桌面。")))return;
+#endif
+        if(Paused&&!t.Mapped)return;
         if(!t.Mapped&&!RemovePaths(t,t.Paths.ToArray()))return;
         Config.Tiles.Remove(t);Commit();
     }
@@ -464,6 +553,9 @@ internal sealed partial class Manager: IDisposable {
         var effect=TileFiles.Effect(data,allowed,tile);
         if(effect==DragDropEffects.None||data.GetData(DataFormats.FileDrop) is not string[] files)
             return DragDropEffects.None;
+#if QIGE_VIRTUAL
+        return LinkItems(tile,files,out error,slot)>0?effect:DragDropEffects.None;
+#else
         if(Preview||!files.Any(p=>DesktopStorage.Current.Stored(p)!=null))
             return LinkItems(tile,files,out error,slot)>0?effect:DragDropEffects.None;
         if(files.Any(DesktopStorage.Current.Common)&&!Ask("将公共桌面原件移入你的个人收纳目录？其他账户将看不到这些桌面图标。"))return DragDropEffects.None;
@@ -476,13 +568,17 @@ internal sealed partial class Manager: IDisposable {
             error=warning;
             return added>0?effect:DragDropEffects.None;
         }catch(Exception e){error=e.Message;return DragDropEffects.None;}
+#endif
     }
     internal int LinkItems(Tile tile,IEnumerable<string> paths,out string error,TileSlot? slot=null,DesktopStorage.Batch? batch=null){
         var counts=Config.Tiles.Select(t=>(tile:t,count:t.Paths.Count)).ToArray();
         int added=TileFiles.Link(Config,tile,paths,out error);
         if(added>0){
             int tail=tile.Paths.Count-added;
-            batch?.Collect(Config,tile.Paths.GetRange(tail,added));
+            if(batch!=null){
+                batch.Collect(Config,tile.Paths.GetRange(tail,added),explicitDrop:true);
+                tail=tile.Paths.Count-added;
+            }
             // Link appends only accepted references. Keep insertion order stable across multi-item drops.
             if(tile.Sort==0&&slot is {} target){
                 int at=target.Index(tile.Paths);
@@ -492,7 +588,7 @@ internal sealed partial class Manager: IDisposable {
                     tile.Paths.InsertRange(at,incoming);
                 }
             }
-            ReferencesChanged(counts.Where(pair=>pair.tile.Paths.Count!=pair.count).Select(pair=>pair.tile));
+            ReferencesChanged(counts.Where(pair=>pair.tile==tile||pair.tile.Paths.Count!=pair.count).Select(pair=>pair.tile));
         }
         return added;
     }
@@ -501,6 +597,9 @@ internal sealed partial class Manager: IDisposable {
     void ReferencesChanged(IEnumerable<Tile> affected){
         Changed();
         if(Preview)return;
+#if QIGE_VIRTUAL
+        virtualIcons.Update(Config,!Paused&&!Hidden&&!quitting);
+#endif
         referenceChanges.UnionWith(affected);
         if(updatePending)return;
         updatePending=true;
@@ -518,6 +617,11 @@ internal sealed partial class Manager: IDisposable {
         if(tile.Mapped)return false;
         int before=tile.Paths.Count;
         try{
+#if QIGE_VIRTUAL
+            foreach(var path in paths)
+                if(tile.Paths.Contains(path,StringComparer.OrdinalIgnoreCase))Config.RemoveRef(tile,path);
+            if(!Preview&&cursor is {} point)NativeDropPosition.Schedule(paths,point);
+#else
             if(Preview){
                 foreach(var path in paths)
                     if(tile.Paths.Contains(path,StringComparer.OrdinalIgnoreCase))Config.RemoveRef(tile,path);
@@ -525,6 +629,7 @@ internal sealed partial class Manager: IDisposable {
                 var restored=DesktopStorage.Current.Apply(Config,batch=>batch.Release(Config,tile,paths),p=>Store.Save(p));
                 if(cursor is {} point&&restored.Length>0)NativeDropPosition.Schedule(restored,point);
             }
+#endif
             if(before!=tile.Paths.Count)ReferencesChanged(new[]{tile});
             return true;
         }catch(Exception e){Warn(e.Message);return false;}
@@ -534,16 +639,43 @@ internal sealed partial class Manager: IDisposable {
         try{return t.Mapped?Files.Visible(t.Folder):TileFiles.Visible(t);}
         catch(Exception e){error="目录不可用，请检查路径或磁盘。\n"+e.Message;return Array.Empty<string>();}
     }
-    internal void Quit(){
+    internal void Quit()=>Quit(true);
+    // Session shutdown can bypass the menu and the --quit request.
+    internal void OnApplicationExit(int code){
+        if(quitting||Preview)return;
+        SaveLayout();
+        if(code!=0||dirty)return;
+        quitting=true;poll.Stop();StopWatch();
+#if QIGE_VIRTUAL
+        virtualIcons.Dispose();
+#else
+        DesktopSession.Current.Finish(lease.OwnerKey,Config);
+#endif
+    }
+    void Quit(bool interactive){
+        if(quitting)return;
         // Commit the current profile even when the last change was an
         // in-memory upgrade and no timer is pending.
         if(!Preview)dirty=true;
         SaveLayout();
         if(dirty){Warn("布局保存失败，请检查配置目录是否可写。格子将继续运行。");return;}
+        quitting=true;poll.Stop();StopWatch();
+#if QIGE_VIRTUAL
+        virtualIcons.Dispose();
+#else
+        if(!Preview){
+            int failed=DesktopSession.Current.Finish(lease.OwnerKey,Config);
+            if(failed!=0&&interactive)
+                Warn("部分原件未能放回个人桌面。请在收纳目录中查看，重新启动栖格后可再次尝试。\n"+DesktopStorage.Root);
+        }
+#endif
         Application.Current.Shutdown();
     }
     public void Dispose(){
-        SaveLayout();quitting=true;poll.Stop();save.Stop();StopWatch();Taskbar.Dispose();lease.Dispose();
+#if QIGE_VIRTUAL
+        virtualIcons.Dispose();
+#endif
+        SaveLayout();quitting=true;poll.Stop();save.Stop();StopWatch();Taskbar.Dispose();
         if(!Preview)Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplayChange;
         Audio.Dispose();
         if(channel!=null){Native.UnregisterHotKey(channel.Handle,87);channel.Dispose();}

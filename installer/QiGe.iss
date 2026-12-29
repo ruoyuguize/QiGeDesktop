@@ -3,6 +3,9 @@
 #ifdef InstallCheck
   #define AppKey "QiGeDesktop.InstallerTest"
   #define Title "栖格桌面 安装验证"
+  #define LegacyRestoreLink "{app}\测试开始菜单\栖格桌面还原 安装验证.lnk"
+  ; The installer test uses an inert text fixture, never an installed program.
+  #define LegacyHelperHash "8015A2312BA0C3D908B0E67691DF9F2924FB966D2145CE9A869DC983605AC8A1"
   #define SessionKey "QiGe.Desktop.InstallerTest"
   #define DesktopDir "{app}\测试桌面"
   #define DataDir "{app}\测试用户\.QiGeDesktop"
@@ -10,6 +13,8 @@
 #else
   #define AppKey "QiGeDesktop"
   #define Title "栖格桌面"
+  #define LegacyRestoreLink "{userprograms}\栖格桌面还原.lnk"
+  #define LegacyHelperHash "5BF4CABF4F75CEFFD85A7C2F56A0E2CF8BC30AEBDBC65E743D91DD8B6BF9BE6D"
   #define SessionKey "QiGe.Desktop"
   #define DesktopDir "{userdesktop}"
   #define DataDir "{%USERPROFILE}\.QiGeDesktop"
@@ -93,12 +98,13 @@ const
 #endif
   RunName = '{#SessionKey}';
   Instance = 'Local\{#SessionKey}.V1';
+  GuardAlive = 'Local\{#SessionKey}.GuardAlive';
   QuitEvent = 'Local\{#SessionKey}.Quit';
   PreviewQuitEvent = 'Local\{#SessionKey}.Preview050.Quit';
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppKey}_is1';
 var
   DesktopBox: TNewCheckBox;
-  PreviousPath: String;
+  PreviousPath, PreviousVersion: String;
   PurgeData: Boolean;
 
 function OpenEvent(Access: Cardinal; Inherit: Boolean; Name: String): THandle;
@@ -155,6 +161,7 @@ var
   Hint: TNewStaticText;
 begin
   RegQueryStringValue(HKCU, UninstallKey, 'InstallLocation', PreviousPath);
+  RegQueryStringValue(HKCU, UninstallKey, 'DisplayVersion', PreviousVersion);
   PreviousPath := RemoveBackslashUnlessRoot(PreviousPath);
   DesktopBox := TNewCheckBox.Create(WizardForm);
   with DesktopBox do begin
@@ -233,26 +240,44 @@ begin
   if not Result then SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
 end;
 
-// Use the same request as the desktop context menu. Never kill the app or its icon guard.
+function QiGeStopped: Boolean;
+begin
+  Result := not CheckForMutexes(Instance) and not CheckForMutexes(GuardAlive);
+end;
+
+// An interrupted main process can leave the helper finishing a restore.
+// Never replace either executable or purge its data until both are done.
 function StopQiGe: Boolean;
 var Handle: THandle; I: Integer;
 begin
-  Result := not CheckForMutexes(Instance);
+  Result := QiGeStopped;
   if Result then Exit;
-  Handle := OpenEvent(2, False, QuitEvent);
-  if Handle = 0 then Handle := OpenEvent(2, False, PreviewQuitEvent);
-  if Handle = 0 then Exit;
-  try
-    if not SignalEvent(Handle) then Exit;
-  finally
-    CloseEvent(Handle);
+  if CheckForMutexes(Instance) then begin
+    Handle := OpenEvent(2, False, QuitEvent);
+    if Handle = 0 then Handle := OpenEvent(2, False, PreviewQuitEvent);
+    if Handle <> 0 then try
+      SignalEvent(Handle);
+    finally
+      CloseEvent(Handle);
+    end;
   end;
-  for I := 1 to 100 do begin
+  // Allow for the helper's legacy desktop recovery retries (up to 15 seconds).
+  for I := 1 to 200 do begin
     Sleep(100);
-    if not CheckForMutexes(Instance) and
-       not FileExists(ExpandConstant('{#Marker}')) then begin
+#ifdef InstallCheck
+    // Let the isolated test release its fake helper only after we wait for it.
+    if not CheckForMutexes(Instance) and CheckForMutexes(GuardAlive) then begin
+      Handle := OpenEvent(2, False, GuardAlive + '.Waiting');
+      if Handle <> 0 then try
+        SignalEvent(Handle);
+      finally
+        CloseEvent(Handle);
+      end;
+    end;
+#endif
+    if QiGeStopped and not FileExists(ExpandConstant('{#Marker}')) then begin
       Sleep(300);
-      Result := True;
+      Result := QiGeStopped;
       Exit;
     end;
   end;
@@ -262,7 +287,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := ValidateLocation;
   if (Result = '') and not StopQiGe then
-    Result := '栖格桌面还未完成退出。请检查是否有提示，正常退出栖格后再重试。';
+    Result := '栖格桌面还未完成退出。请等待桌面还原完成后再重试。';
   if Result = '' then Result := CheckComponent('ExplorerTAP.dll', '{#TapHash}');
   if Result = '' then Result := CheckComponent('QiGeAppearance.dll', '{#AppearanceHash}');
   if Result = '' then Result := CheckComponent('QiGeTrayPosition.dll', '{#LayoutHash}');
@@ -273,12 +298,52 @@ begin
   Result := ExpandConstant('"{app}\{#ExeName}" --startup');
 end;
 
+function RegularUpgradeFile(Path: String): Boolean;
+var Rec: TFindRec;
+begin
+  Result := False;
+  if FindFirst(Path, Rec) then try
+    // Leave directories and reparse points alone.
+    Result := (Rec.Attributes and ($10 or $400)) = 0;
+  finally
+    FindClose(Rec);
+  end;
+end;
+
+// Retire only the two artifacts owned by the previous 0.5.14 installation.
+procedure RetireLegacyRestore;
+var Helper, Link: String; Shell, Shortcut: Variant;
+begin
+  if (PreviousVersion <> '0.5.14') or
+     (CompareText(PreviousPath, ExpandConstant('{app}')) <> 0) then Exit;
+  Helper := ExpandConstant('{app}\栖格还原助手.exe');
+  if RegularUpgradeFile(Helper) then try
+    if CompareText(GetSHA256OfFile(Helper), '{#LegacyHelperHash}') = 0 then begin
+      if not DeleteFile(Helper) then Log('未能移除旧版还原助手。');
+    end else Log('保留与旧版还原助手校验值不符的文件。');
+  except
+    Log('保留无法校验的同名程序。');
+  end;
+  Link := ExpandConstant('{#LegacyRestoreLink}');
+  if RegularUpgradeFile(Link) then try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(Link);
+    if (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#ExeName}')) = 0) and
+       (Shortcut.Arguments = '--restore') then begin
+      if not DeleteFile(Link) then Log('未能移除旧版还原入口。');
+    end else Log('保留目标或参数不匹配的同名快捷方式。');
+  except
+    Log('保留无法识别的同名快捷方式。');
+  end;
+end;
+
 procedure CurStepChanged(Step: TSetupStep);
 var
   Current, Suffix, Link: String;
   Shell: Variant;
 begin
   if Step <> ssPostInstall then Exit;
+  RetireLegacyRestore;
   // Only migrate an existing QiGe startup entry. A clean install keeps it off.
   Suffix := '\{#ExeName}" --startup';
   if RegQueryStringValue(HKCU, RunKey, RunName, Current) and
@@ -302,7 +367,7 @@ end;
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var Current: String;
 begin
-  if (Step = usPostUninstall) and not CheckForMutexes(Instance) then begin
+  if (Step = usPostUninstall) and QiGeStopped then begin
     RemoveTaskbarCache;
     if PurgeData then PurgeAfterUninstall;
   end;

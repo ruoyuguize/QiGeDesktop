@@ -20,6 +20,8 @@ verification.txt
 **/node_modules/
 layout.json*
 before-sort.json*
+desktop-return.json*
+desktop-owner.txt*
 栖格布局*.json*
 restore-icons.pending
 .env

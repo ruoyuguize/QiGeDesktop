@@ -1,8 +1,12 @@
 # 栖格桌面 · QiGe Desktop
 
-**Windows 11 x64 · 0.5.12**　把桌面文件、文件夹和快捷方式收到可折叠的格子里。格子外保留 Windows 原生桌面的点击、框选、粘贴和排序。格子使用独立小窗口，为 Wallpaper Engine 留出可交互空间。
+**Windows 11 x64 · 0.5.15**　把桌面文件、文件夹和快捷方式收到可折叠的格子里。格子外保留 Windows 原生桌面的点击、框选、粘贴和排序。格子使用独立小窗口，为 Wallpaper Engine 留出可交互空间。
 
-**[下载 0.5.12 安装版或便携版](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.5.12)**　·　[使用与恢复](docs/USAGE.md)　·　[换电脑接手](docs/HANDOFF.md)　·　[版本记录](CHANGELOG.md)
+**[下载已发布的安装版或便携版](https://github.com/ruoyuguize/QiGeDesktop/releases/latest)**　·　[使用与恢复](docs/USAGE.md)　·　[换电脑接手](docs/HANDOFF.md)　·　[版本记录](CHANGELOG.md)
+
+**[下载 0.5.16 虚拟收纳测试版和壁纸计数页](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.5.16)**　·　[试用与切换](docs/VIRTUAL-0516.md)　·　[Wallpaper Engine 实测步骤](docs/HOME-TEST.md)
+
+0.5.16 便携测试版将原件留在桌面，使用独立布局。下方的收纳目录和安装说明适用于 0.5.15。正式发布版下载入口仍指向最近一次稳定发布。
 
 ## 开始使用
 
@@ -11,7 +15,7 @@
 3. 右键格子标题或格内空白处进入设置中心或退出。平时不显示任务栏和托盘图标。按 `Ctrl + Alt + G` 可临时隐藏或显示格子。开机自启可在“启动设置”中管理。
 4. 先拿临时文件试用。**从桌面根目录拖入普通格子会移动原件**，拖回桌面可取出。右键图标使用 Windows 文件菜单，删除操作会影响真实文件。
 
-**升级与数据。** 0.4.20 精简安装版可以原目录覆盖升级。安装前导出布局，另存原件、任务栏和音频偏好。0.5.12 正式安装版与便携版共用 `%USERPROFILE%\.QiGeDesktop`。旧预览版的 `%USERPROFILE%\.QiGeDesktop-Preview-050` 另行保留，不自动导入。更换盘符、旧完整运行库版升级和预览布局迁移详见[安装和搜索](docs/USAGE.md#安装和搜索)。
+**升级与数据。** 0.4.20 精简安装版可以原目录覆盖升级。安装前导出布局，另存原件、任务栏和音频偏好。0.5.15 安装版与便携版共用 `%USERPROFILE%\.QiGeDesktop`。旧预览版的 `%USERPROFILE%\.QiGeDesktop-Preview-050` 另行保留，不自动导入。更换盘符、旧完整运行库版升级和预览布局迁移详见[安装和搜索](docs/USAGE.md#安装和搜索)。
 
 ## 音频切换
 
@@ -93,7 +97,11 @@
 
 ## 备份和迁移
 
-布局保存在 `%USERPROFILE%\.QiGeDesktop\layout.json`。任务栏偏好另存于同目录的 `taskbar.json`。导出的布局 JSON 只记录路径和设置，请另行备份 `%USERPROFILE%\栖格收纳` 和其他目录中的原件。可从“设置中心 → 格子与图标 → 桌面收纳目录”打开收纳目录。隐藏格子、暂停、退出或卸载不会把原件自动搬回桌面。从 0.2 版升级时也请保留 `%USERPROFILE%\栖格文件`，其中可能存有原件。
+暂停整理或正常退出时，栖格把普通格中已收纳的桌面原件放回个人桌面。恢复整理或正常重启时按路径和文件身份收回，保留格内顺序。遇到同名项会给归还的原件加后缀。临时隐藏格子不搬移文件，映射目录和外部引用始终留在原位。[退出和重新启动](docs/USAGE.md#退出和重新启动)
+
+布局保存在 `%USERPROFILE%\.QiGeDesktop\layout.json`。任务栏偏好另存于同目录的 `taskbar.json`。导出的布局 JSON 只记录路径和设置，请另行备份个人桌面、`%USERPROFILE%\栖格收纳` 和其他目录中的原件。可从“设置中心 → 格子与图标 → 桌面收纳目录”打开收纳目录。从 0.2 版升级时也请保留 `%USERPROFILE%\栖格文件`，其中可能存有原件。
+
+栖格只运行一个常驻进程。任务管理器强制结束后，下次启动会先按最后保存的布局归还桌面原件并暂停，点击“恢复整理”即可重新收回。[恢复说明](docs/USAGE.md#任务管理器结束进程后如何恢复)
 
 ## 卸载
 

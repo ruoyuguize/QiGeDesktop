@@ -83,16 +83,18 @@ var S: String;
 begin
   S := Lowercase(Name);
   Result := (S = 'layout.json') or (S = 'layout.json.bak') or (S = 'taskbar.json') or (S = 'audio.json') or
-    (S = 'before-sort.json') or (S = 'before-sort.json.bak') or (S = 'error.log') or
-    (S = 'taskbar-engine.txt');
+    (S = 'before-sort.json') or (S = 'before-sort.json.bak') or (S = 'desktop-return.json') or (S = 'error.log') or
+    (S = 'taskbar-engine.txt') or (S = 'desktop-owner.txt');
   if Result then Exit;
-  if Pos('layout.json.damaged-', S) = 1 then begin
-    Delete(S, 1, Length('layout.json.damaged-'));
+  if (Pos('layout.json.damaged-', S) = 1) or (Pos('desktop-return.json.damaged-', S) = 1) then begin
+    Delete(S, 1, Pos('.damaged-', S) + Length('.damaged-') - 1);
     if Length(S) = 18 then
       Result := (S[9] = '-') and IsDigits(Copy(S, 1, 8) + Copy(S, 10, 9), False);
     Exit;
   end;
   if Pos('layout.json.', S) = 1 then Delete(S, 1, Length('layout.json.'))
+  else if Pos('desktop-return.json.', S) = 1 then Delete(S, 1, Length('desktop-return.json.'))
+  else if Pos('desktop-owner.txt.', S) = 1 then Delete(S, 1, Length('desktop-owner.txt.'))
   else if Pos('audio.json.', S) = 1 then Delete(S, 1, Length('audio.json.'))
   else if Pos('taskbar.json.', S) = 1 then Delete(S, 1, Length('taskbar.json.'))
   else if Pos('taskbar-engine.txt.', S) = 1 then Delete(S, 1, Length('taskbar-engine.txt.'))

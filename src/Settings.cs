@@ -1,6 +1,13 @@
 namespace QiGe;
 
 internal sealed partial class Settings : Window {
+#if QIGE_VIRTUAL
+    const string VersionLabel="0.5.16 测试版";
+    const string SettingsTitle="栖格桌面 "+VersionLabel+"  /  设置中心";
+#else
+    const string VersionLabel="0.5.15";
+    const string SettingsTitle="栖格桌面  /  设置中心";
+#endif
     readonly Manager m;
     Profile C=>m.Config;
     readonly StackPanel nav=new(),body=new();
@@ -19,12 +26,12 @@ internal sealed partial class Settings : Window {
         m=manager;
         var area=SystemParameters.WorkArea;
         MinWidth=720;MinHeight=480;
-        Base(this,"栖格桌面  /  设置中心",Math.Min(968,area.Width),Math.Min(704,area.Height));
+        Base(this,SettingsTitle,Math.Min(968,area.Width),Math.Min(704,area.Height));
         var root=new DockPanel();Glass.Apply(this,root);
         var logo=new Image {Source=BitmapDecoder.Create(new Uri("pack://application:,,,/qige.ico"),BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames.OrderByDescending(f=>f.PixelWidth).First(),Width=40,Height=40};
         RenderOptions.SetBitmapScalingMode(logo,BitmapScalingMode.HighQuality);
         var side=new DockPanel{LastChildFill=true,Width=194,Margin=new Thickness(0)};
-        var brand=Row(logo,Stack(Txt("栖格桌面",18,Ink,true),Txt("0.5.12",11.5,Muted)).Gap(left:12)).Gap(24,22,22);
+        var brand=Row(logo,Stack(Txt("栖格桌面",18,Ink,true),Txt(VersionLabel,11.5,Muted)).Gap(left:12)).Gap(24,22,22);
         DockPanel.SetDock(brand,Dock.Top);side.Children.Add(brand);
         var close=Btn("退出并还原桌面",m.Quit).Gap(bottom:20,left:15,right:15);
         close.HorizontalContentAlignment=HorizontalAlignment.Center;
@@ -104,12 +111,30 @@ internal sealed partial class Settings : Window {
     static StackPanel Actions(params Button[] buttons){
         foreach(var b in buttons)b.Gap(right:8);return Row(buttons);
     }
+    Button WhenOrganizing(string text,Action action){
+        var button=Btn(text,()=>{if(!m.Paused)action();});
+        if(m.Paused){
+            button.IsEnabled=false;button.Opacity=.55;
+            button.ToolTip="请先在桌面概览恢复整理。";
+            ToolTipService.SetShowOnDisabled(button,true);
+        }
+        return button;
+    }
     void Home(){
         int grouped=C.Tiles.Where(t=>!t.Mapped).Sum(t=>TileFiles.Visible(t).Length);
         var lead=m.Conflict?"等待退出腾讯桌面整理":m.Paused?"桌面整理已暂停":m.Hidden?"格子已隐藏":
             grouped>0?$"已分组 {grouped} 个项目":"把常用项目拖入格子";
-        var hint=m.Conflict?"退出腾讯桌面整理后，点击恢复整理。":m.Paused?"原生桌面图标已恢复。":
+#if QIGE_VIRTUAL
+        var hint=m.Conflict?"退出腾讯桌面整理后，点击恢复整理。":
+            m.Paused?"Windows 按原设置显示桌面图标，格子和分组已保留。":
+            "拖入格子时文件留在原处。格内改名和删除会影响原文件。";
+#else
+        var hint=m.ReturnIncomplete?"部分原件未能归还，请检查收纳目录。":
+            m.Conflict?"退出腾讯桌面整理后，点击恢复整理。":
+            m.RecoveredOnLaunch?"上次意外退出，已还原桌面。点击恢复整理可重新收回原件。":
+            m.Paused?"原件已回到个人桌面。恢复整理后会回到原格子。":
             "格内的复制、改名和删除会作用于真实文件。";
+#endif
         var welcome=Docked(Stack(Txt(lead,22,"White",true),Txt(hint,13,"#DEF6F7").Gap(9)),
             Btn(m.Paused?"恢复整理":m.Hidden?"显示格子":"暂停整理",m.Hidden?m.Toggle:m.Pause));
         var banner=Box(welcome,"#173850",18,24,"#99FFFFFF");
@@ -118,6 +143,9 @@ internal sealed partial class Settings : Window {
             GradientStops=new(){new(B("#F21D3955").Color,0),new(B("#EE19596B").Color,.6),new(B("#E91A776D").Color,1)}
         };
         Add(banner,21);
+#if QIGE_VIRTUAL
+        ActionRow("原生桌面图标显示状态",m.VirtualStatus,Btn("刷新状态",Reload));
+#endif
         var counts=Docked(Txt("我的格子   "+C.Tiles.Count,16,Ink,true),Actions(Btn("格子外观",()=>Go(StylePage)),Btn("管理格子",()=>Go(1)),Btn("新建格子",()=>m.Create(false),true)));Add(counts);
         var tiles=new UniformGrid{Columns=2};
         foreach(var t in C.Tiles.Take(4)){
@@ -125,35 +153,48 @@ internal sealed partial class Settings : Window {
             badge.VerticalAlignment=VerticalAlignment.Center;
             var text=Txt(t.Title,14,Ink,true);text.TextWrapping=TextWrapping.NoWrap;text.TextTrimming=TextTrimming.CharacterEllipsis;
             var detail=new DockPanel();DockPanel.SetDock(badge,Dock.Left);detail.Children.Add(badge);
-            detail.Children.Add(Stack(text,Txt((t.Mapped?"目录映射":m.Paths(t,out _).Length+" 个项目")+"    "+(t.Locked?"已锁定":t.Folded?"已收起":"已展开"),12,Muted).Gap(4)).Gap(left:12));
+            detail.Children.Add(Stack(text,Txt((t.Mapped?"目录映射":m.Paused?"分组已保留":m.Paths(t,out _).Length+" 个项目")+"    "+(t.Locked?"已锁定":t.Folded?"已收起":"已展开"),12,Muted).Gap(4)).Gap(left:12));
             var card=Card(detail).Gap(bottom:8,right:7);
             card.Cursor=Cursors.Hand;card.ToolTip="修改这个格子的外观";
             card.MouseLeftButtonUp+=(_,_)=>Go(StylePage,t);
             tiles.Children.Add(card);
         }
         if(C.Tiles.Count>0)Add(tiles,6);
-        ActionRow("一键整理","预览桌面项目的分类，再确认移入收纳目录。",Btn("预览分类",m.Arrange));
+#if QIGE_VIRTUAL
+        ActionRow("一键整理",m.Paused?"恢复整理后可预览桌面分类。":"预览并确认分组。文件和快捷方式的路径保持不变。",WhenOrganizing("预览分类",m.Arrange));
+#else
+        ActionRow("一键整理",m.Paused?"恢复整理后可预览桌面分类。":"预览桌面项目的分类，再确认移入收纳目录。",WhenOrganizing("预览分类",m.Arrange));
+#endif
     }
     void Groups(){
         ToggleRow("拖动格子自动对齐","拖动时吸附边缘、中心线和相等间距。缩放时吸附相同高度，按住 Alt 暂停吸附。",C.SnapTiles,on=>{C.SnapTiles=on;m.Changed();});
-        Add(Actions(Btn("新建格子",()=>m.Create(false),true),Btn("映射文件夹",()=>m.Create(true)),Btn("分类预览",m.Arrange),Btn("撤销上次整理",m.Undo)));
-        ((Button)((StackPanel)body.Children[1]).Children[3]).IsEnabled=File.Exists(Store.Last);
-        ActionRow("桌面收纳目录","桌面项目拖入格子时移动原件，拖回桌面可取出。其他目录的项目仅添加引用。",Btn("打开目录",()=>{Directory.CreateDirectory(DesktopStorage.Root);Native.Open(DesktopStorage.Root);}));
+        var undo=WhenOrganizing("撤销上次整理",m.Undo);
+        undo.IsEnabled&=File.Exists(Store.Last);
+        Add(Actions(Btn("新建格子",()=>m.Create(false),true),Btn("映射文件夹",()=>m.Create(true)),WhenOrganizing("分类预览",m.Arrange),undo));
+#if QIGE_VIRTUAL
+        ActionRow("虚拟收纳","拖入或拖出格子只更改分组。暂停或退出后，Windows 按原设置显示桌面图标。",Btn("查看状态",()=>Go(0)));
+#else
+        ActionRow("桌面收纳目录","暂停整理或正常退出时，原件回到个人桌面。恢复整理时按原分组收回。映射目录和外部引用保持原位。",Btn("打开目录",()=>{Directory.CreateDirectory(DesktopStorage.Root);Native.Open(DesktopStorage.Root);}));
+#endif
         Add(Txt("桌面上的复制、粘贴、拖动和排序由 Windows 处理。格内选中后按 Ctrl+C 可复制，拖动可调整顺序。",12,Muted));
         ActionRow("应用快捷方式","选择已安装的应用，在桌面上创建快捷方式。",Btn("新建快捷方式…",()=>m.NewShortcut(this)));
         ToggleRow("隐藏快捷方式小箭头","只影响格子内的图标。系统桌面和资源管理器保持原样。",C.ArrowsOff,on=>{C.ArrowsOff=on;Apply();});
+#if QIGE_VIRTUAL
+        ToggleRow("新项目自动分类","个人桌面新建的项目会按规则分组，原路径保持不变。公共桌面项请手动拖入。",C.SortNewDesktop,on=>{C.SortNewDesktop=on;C.AutoSort=on;m.Changed();});
+#else
         ToggleRow("新项目自动分类","自动将新建的个人桌面项目移入收纳目录。公共桌面项请手动拖入。",C.SortNewDesktop,on=>{C.SortNewDesktop=on;C.AutoSort=on;m.Changed();});
+#endif
         ActionRow("图标尺寸","默认跟随系统桌面，拖放时不修改文件内容。",Choice(new[]{"跟随桌面","小","中","大"},C.FollowDesktopSize?0:C.IconSize<30?1:C.IconSize>39?3:2,i=>{
             C.FollowDesktopSize=i==0;if(i>0)C.IconSize=new[]{26,34,44}[i-1];Apply();
         }));
         Section("格子列表");
         foreach(var t in C.Tiles){
-            var sub=t.Mapped?t.Folder:m.Paths(t,out _).Length+" 项    "+(t.Rules.Length>0?t.Rules:"未设置规则");
+            var sub=t.Mapped?t.Folder:(m.Paused?"分组已保留":m.Paths(t,out _).Length+" 项")+"    "+(t.Rules.Length>0?t.Rules:"未设置规则");
             var ops=Actions(Btn("外观",()=>Go(StylePage,t)),Btn("改名",()=>m.Rename(t)),Btn(t.Mapped?"打开":"规则",()=>{
                 if(t.Mapped){Native.Open(t.Folder);return;}
                 var s=InputName(this,t.Title+" 的分类规则",t.Rules,"用逗号分隔。可输入 *.pdf、*.lnk、项目* 或 文件夹。留空后仅手动添加。");
                 if(s!=null){t.Rules=s;m.Changed();Reload();}
-            }),Btn("移除",()=>m.Remove(t)));
+            }),t.Mapped?Btn("移除",()=>m.Remove(t)):WhenOrganizing("移除",()=>m.Remove(t)));
             var rename=(Button)ops.Children[1];
             rename.IsEnabled=!t.Locked;
             if(t.Locked)sub="已锁定，解锁后可改名    "+sub;
@@ -293,9 +334,15 @@ internal sealed partial class Settings : Window {
         Add(Txt("收起格子后，可以在原内容区域直接操作交互壁纸。",12,Muted));
     }
     void SystemOptions(){
+#if QIGE_VIRTUAL
+        var startup=Switch("开机自动启动",false,_=>{});
+        startup.IsEnabled=false;
+        ActionRow("开机自动启动","测试版仅手动启动，正式版的自启设置保持不变。",startup);
+#else
         ToggleRow("开机自动启动","当前用户登录后自动显示格子，不打开设置中心。",Native.IsStartup,on=>{
             if(!m.Preview)Native.Startup(on);
         });
+#endif
         ActionRow("右键菜单","右键图标打开 Windows 文件菜单。右键格子标题或空白处打开栖格菜单。",Btn("管理格子",()=>Go(1)));
         Add(Txt("日常运行没有任务栏或托盘图标。右键格子可打开设置中心或退出。再次运行栖格也能打开设置中心。",13,Muted));
     }
@@ -362,18 +409,22 @@ internal sealed partial class Settings : Window {
             var d=new Microsoft.Win32.SaveFileDialog{Filter="布局文件|*.json",FileName="栖格布局.json"};
             if(d.ShowDialog(this)==true)Store.Save(C,d.FileName);
         }));
-        ActionRow("导入布局","只导入可信的本地文件，替换前会备份现有布局。",Btn("导入",()=>{
+        ActionRow("导入布局",m.Paused?"请先恢复整理，再导入布局。":"只导入可信的本地文件，替换前会备份现有布局。",WhenOrganizing("导入",()=>{
             var d=new Microsoft.Win32.OpenFileDialog{Filter="布局文件|*.json"};
             if(d.ShowDialog(this)!=true)return;
             var next=Store.Read(d.FileName);
-            if(Ask("是否导入 "+next.Tiles.Count+" 个格子？")){
+            if(Ask("是否导入 "+next.Tiles.Count+" 个格子？")&&!m.Paused){
 
                 Store.Save(C,Store.Last);m.LoadLayout(next);
             }
         }));
         ActionRow("临时切换桌面","临时隐藏格子，再次点击可恢复。",Btn(m.Hidden?"显示格子":"临时隐藏",m.Toggle));
+#if QIGE_VIRTUAL
+        ActionRow("测试版配置目录",Store.Dir,Btn("打开目录",()=>{Directory.CreateDirectory(Store.Dir);Native.Open(Store.Dir);}));
+#else
         ActionRow("本地配置文件","布局与恢复信息仅保存在本机。",Btn("打开目录",()=>{Directory.CreateDirectory(Store.Dir);Native.Open(Store.Dir);}));
         if(Directory.Exists(TileFiles.LegacyRoot))ActionRow("旧版格子文件","0.2 版收纳的文件保留在原位置。",Btn("打开目录",()=>Native.Open(TileFiles.LegacyRoot)));
-        Add(Txt("栖格桌面 0.5.12    Windows x64",13,Muted));
+#endif
+        Add(Txt("栖格桌面 "+VersionLabel+"    Windows x64",13,Muted));
     }
 }

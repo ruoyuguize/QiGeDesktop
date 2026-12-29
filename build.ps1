@@ -56,7 +56,7 @@ if (!$FullRuntime) {
   foreach ($f in @('LICENSE.txt','ThirdPartyNotices.txt')) { Copy-Item -LiteralPath (Join-Path $Sdk $f) -Destination $runtime -Force }
 }
 # A previous staging directory can still contain the retired lab.
-foreach ($name in '壁纸交互测试.exe','壁纸交互测试.exe.config') {
+foreach ($name in '壁纸交互测试.exe','壁纸交互测试.exe.config','栖格还原助手.exe') {
     $retired=Join-Path $dest $name
     if (Test-Path -LiteralPath $retired -PathType Leaf) {Remove-Item -LiteralPath $retired}
 }

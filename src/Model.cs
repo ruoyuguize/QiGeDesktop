@@ -189,6 +189,7 @@ internal static class Store {
     internal static string Config=>Path.Combine(Dir,"layout.json");
     internal static string Last=>Path.Combine(Dir,"before-sort.json");
     internal static string Recovery=>Path.Combine(Dir,"restore-icons.pending");
+    internal static string DesktopReturn=>Path.Combine(Dir,"desktop-return.json");
     internal static readonly JsonSerializerOptions Json=new(){WriteIndented=true,Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
     public static Profile Read(string path){
         using var json=JsonDocument.Parse(File.ReadAllText(path));

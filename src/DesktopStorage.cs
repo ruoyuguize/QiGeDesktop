@@ -2,7 +2,7 @@ namespace QiGe;
 
 // Only immediate desktop children participate. A shared directory per origin
 // keeps paths stable while a user renames a tile or reorders its contents.
-internal sealed class DesktopStorage {
+internal sealed partial class DesktopStorage {
     internal static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"栖格收纳");
     internal static readonly DesktopStorage Current=new(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
         Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),Root);
@@ -66,10 +66,12 @@ internal sealed class DesktopStorage {
             }
             if(failures.Count>0)throw new IOException("以下原件仍在列出的路径，请从这里取回\n"+string.Join("\n",failures));
         }
-        internal void Collect(Profile profile,IEnumerable<string> paths){
+        internal void Collect(Profile profile,IEnumerable<string> paths,bool explicitDrop=false){
             foreach(var path in paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray()){
                 if(storage.Stored(path) is not string destination)continue;
-                if(profile.Tiles.Any(t=>t.Paths.Contains(destination,StringComparer.OrdinalIgnoreCase)))
+                // An explicit re-drop can replace an obsolete reference after
+                // an offline rename. Move still refuses an occupied slot.
+                if(!explicitDrop&&profile.Tiles.Any(t=>t.Paths.Contains(destination,StringComparer.OrdinalIgnoreCase)))
                     throw new IOException("收纳目录已有关联的同名项目，未覆盖 "+destination);
                 Validate(path);
                 var dir=Path.GetDirectoryName(destination)!;
