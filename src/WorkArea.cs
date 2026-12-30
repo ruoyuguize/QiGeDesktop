@@ -139,7 +139,7 @@ internal sealed class WorkAreaProjection {
 }
 
 internal sealed partial class Manager {
-    internal readonly WorkAreaProjection Projection=new();
+    internal WorkAreaProjection Projection {get;private set;}=new();
     readonly Dictionary<string,Pixels> monitorAreas=new(StringComparer.OrdinalIgnoreCase);
     bool workQueued;
     internal void QueueWorkAreaCheck(){
@@ -160,6 +160,7 @@ internal sealed partial class Manager {
     internal void SyncWorkAreas(){
         if(Preview||Paused||quitting)return;
         var displays=Forms.Screen.AllScreens;
+        SyncScreenLayouts(displays);
         var trays=WorkArea.Trays().ToArray();
         bool changed=false;
         foreach(var display in displays){
@@ -189,7 +190,8 @@ internal sealed partial class TileWindow {
     }
     Offset WorkOffset(Forms.Screen screen,Pixels area,double scale){
         // Do not rebase a temporarily displaced tile onto another monitor.
-        if(Manager.Preview||(!string.IsNullOrEmpty(Tile.Screen)&&!Profile.Eq(Tile.Screen,screen.DeviceName)))return Offset.Empty;
+        if(Manager.Preview||Manager.ScreenLayoutPending||
+           (!string.IsNullOrEmpty(Tile.Screen)&&!Profile.Eq(Tile.Screen,screen.DeviceName)))return Offset.Empty;
         var before=(Tile.ReferenceWorkWidth,Tile.ReferenceWorkHeight);
         var offset=Manager.Projection.OffsetFor(Tile,Profile.Tiles,screen.DeviceName,area,scale);
         if(before!=(Tile.ReferenceWorkWidth,Tile.ReferenceWorkHeight))Manager.Changed();

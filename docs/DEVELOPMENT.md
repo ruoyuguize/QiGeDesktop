@@ -1,5 +1,7 @@
 # 栖格桌面开发说明
 
+**从 0.6.1 开始开发**　请先看[当前版本开发交接](DEVELOPMENT-061.md)，其中包括新电脑构建、组件来源、配置隔离和验收步骤。下文保留早期版本的实现背景。
+
 [返回项目首页](../README.md) · [新电脑接手](HANDOFF.md) · [使用说明](USAGE.md) · [测试与验收](TESTING.md)
 
 0.5.19 使用安装版虚拟收纳构建，参见[构建入口](HANDOFF.md#复现-0519)和[卸载行为](USAGE-0519.md#卸载)。`UninstallCommand.cs` 负责卸载前的状态检查，`UninstallRestore.cs` 负责旧原件归还。

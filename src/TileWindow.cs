@@ -81,6 +81,7 @@ internal sealed partial class TileWindow : Window {
         };
         PreviewMouseDown+=(_,_)=>{if(editing&&!editor.IsMouseOver)EndEdit(true);};
         var grab=Box(title,"Transparent",0,0);
+        grab.Height=Bar;grab.VerticalAlignment=VerticalAlignment.Top;
         grab.Padding=new(1);
         grab.MouseLeftButtonDown+=(_,e)=>{
             if(editing||IsButton(e.OriginalSource as DependencyObject))return;
@@ -116,6 +117,7 @@ internal sealed partial class TileWindow : Window {
         grab.MouseRightButtonUp+=(_,e)=>{if(!editing){e.Handled=true;OpenMenu();}};
         frame.RowDefinitions.Add(head);frame.RowDefinitions.Add(new());
         frame.Children.Add(grab);
+        frame.SizeChanged+=(_,e)=>{if(e.WidthChanged&&Tile.Tabs!=null)SyncTabs();};
         scroll=new ScrollViewer{Content=items,Template=TileScrollTemplate,
             VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Padding=M(6,5,6,8)};
         scroll.IsMouseCaptureWithinChanged+=(_,_)=>Schedule();
@@ -127,7 +129,7 @@ internal sealed partial class TileWindow : Window {
         surface.Padding=M(1,0,1,1);
         surface.MouseRightButtonUp+=(_,e)=>{if(!e.Handled){e.Handled=true;OpenMenu();}};
         Grid.SetRow(surface,1);frame.Children.Add(surface);
-        BindSelection();BindClipboard();BindItemEditing();
+        BindSelection();BindClipboard();BindItemEditing();BindIconViewport();
         BindResize();
         Grid.SetRowSpan(dropEdge,2);
         frame.Children.Add(dropEdge);
@@ -149,7 +151,10 @@ internal sealed partial class TileWindow : Window {
             e.Handled=true;e.Effects=DragDropEffects.None;
             if(itemEdit!=null)return;
             try{
-                var slot=InsertAt(e.GetPosition(surface));
+                var point=e.GetPosition(surface);
+                var tab=TabAt(point);
+                if(tab>=0&&TileFiles.Effect(e.Data,e.AllowedEffects,Tile)!=DragDropEffects.None)SwitchTab(tab);
+                var slot=tab>=0?null:InsertAt(point);
                 e.Effects=manager.DropItems(Tile,e.Data,e.AllowedEffects,out var error,slot);
                 if(error.Length>0)Dispatcher.BeginInvoke(()=>Warn(error));
             }catch(Exception ex){Dispatcher.BeginInvoke(()=>Warn(ex.Message));}
@@ -179,6 +184,7 @@ internal sealed partial class TileWindow : Window {
         if(!on)Schedule();
     }
     void PaintBorder(){
+        rim.Opacity=busy?1:Profile.EdgeOpacityOf(Tile)/100d;
         rim.BorderBrush=busy?B("#B9FFF0"):Glass.Edge(Profile.FrostedOf(Tile),Profile.OpacityOf(Tile));
     }
     internal void BeginEdit(){
@@ -339,8 +345,16 @@ internal sealed partial class TileWindow : Window {
         if(folded&&itemEdit!=null&&!FinishItemRename(true))return;
         CancelSlowRename();HideIconName();
         pending.Stop();
+        var opening=Tile.Folded&&!folded;
         Tile.Folded=folded;Height=folded?Bar:Tile.Height;
-        SyncHeader();Place();
+        if(!folded&&cardsDormant)Refresh();else SyncHeader();
+        Place();
+        // Only fade the contents. The desktop can immediately receive input
+        // outside the final bounds, including immediately after folding.
+        if(opening&&Profile.FadeOnOpen&&!IsBusy&&!Manager.Preview&&SystemParameters.ClientAreaAnimation){
+            surface.BeginAnimation(OpacityProperty,new System.Windows.Media.Animation.DoubleAnimation(
+                .48,1,TimeSpan.FromMilliseconds(100)){FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop});
+        }else surface.BeginAnimation(OpacityProperty,null);
         Manager.Changed();
     }
     void ToggleLock(){
@@ -352,6 +366,7 @@ internal sealed partial class TileWindow : Window {
     internal void StyleChanged(){Sync();Schedule();}
     void Sync(){
         label.Text=Tile.Title;Title="栖格 • "+Tile.Title;
+        editor.FontSize=label.FontSize=Profile.TitleSizeOf(Tile);
         var color=Profile.ColorOf(Tile);int alpha=Profile.OpacityOf(Tile);
         ink=OnColor(color,alpha);
         shell.Background=Glass.Tint(color,alpha,Profile.FrostedOf(Tile));
@@ -366,6 +381,7 @@ internal sealed partial class TileWindow : Window {
         SyncHeader();
     }
     void SyncHeader(){
+        SyncTabs();
         var action=Tile.Locked?"解锁名称、位置和大小":"锁定名称、位置和大小";
         lockButton.ToolTip=action;
         AutomationProperties.SetName(lockButton,action);
@@ -380,48 +396,44 @@ internal sealed partial class TileWindow : Window {
         resize.Visibility=Tile.Folded||Tile.Locked?Visibility.Collapsed:Visibility.Visible;
     }
     internal void Refresh(){
+        if(closed)return;
         if(itemEdit!=null){refreshAfterEdit=true;return;}
         CancelSlowRename();HideIconName();
         ClearInsertion();
         EndBand(true);
         var keep=new HashSet<string>(SelectedPaths(),StringComparer.OrdinalIgnoreCase);
+        ResetIconViews();
         pending.Stop();captions.Clear();Sync();items.Children.Clear();
-        var files=Manager.Paths(Tile,out var err);
+        if(cardsDormant){if(IsVisible)Schedule();return;}
+        if(deferredOffset>0){scroll.ScrollToVerticalOffset(deferredOffset);deferredOffset=0;}
+        string? err=null;
+        var files=Tile.Tabs==null?Manager.Paths(Tile,out err):TileFiles.VisiblePage(Tile);
         if(files.Length==0||err!=null){
             var hint=Caption(err??(Tile.Mapped?"这个目录暂时为空":"将桌面项目拖到这里收纳\n其他目录的文件只添加引用"),12.5);
             hint.TextAlignment=TextAlignment.Center;
             hint.SetBinding(WidthProperty,new System.Windows.Data.Binding("ActualWidth"){Source=items});
             items.Children.Add(hint.Gap(22,12));
         }
+        double size=Profile.FollowDesktopSize?Manager.DesktopIconPixels/VisualTreeHelper.GetDpi(this).DpiScaleX:Profile.IconSize;
         foreach(var path in DisplayOrder(files).Take(500)){
-            var card=Entry(path,Files.Title(path));
+            var card=Entry(path,Files.Title(path),size);
             card.Mark(keep.Contains(path));items.Children.Add(card);
         }
         if(pivot!=null&&!Cards.Any(c=>c.Path==pivot))pivot=null;
         if(files.Length>500)items.Children.Add(Caption("当前显示前 500 项，请通过设置中心查找。",12));
+        QueueIconUpdate();
         if(IsVisible)Schedule();
     }
     TextBlock Caption(string s,double size){
         var text=Txt(s,size,ink);text.Effect=label.Effect;captions.Add(text);return text;
     }
-    IconCard Entry(string path,string name){
-        double size=Profile.FollowDesktopSize?Manager.DesktopIconPixels/VisualTreeHelper.GetDpi(this).DpiScaleX:Profile.IconSize;
+    IconCard Entry(string path,string name,double size){
         var icon=new Grid{Height=size+2,Width=size+4};
         var text=Caption(name,12);IconLabel.Format(text);
         var entry=new IconCard(path,Stack(icon,text.Gap(2)),5);
         var image=new Image{Width=size,Height=size,Stretch=Stretch.Uniform,SnapsToDevicePixels=true};
         RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
-        image.Loaded+=(_,_)=>{
-            if(Profile.FollowDesktopSize){
-                var pixels=Manager.DesktopIconPixels;
-                size=pixels/VisualTreeHelper.GetDpi(this).DpiScaleX;
-                icon.Width=size+4;icon.Height=size+2;image.Width=image.Height=size;
-                entry.Width=Math.Max(74,size+20);
-            }
-            int sourcePixels=Profile.FollowDesktopSize?Manager.DesktopIconPixels:
-                (int)Math.Round(size*VisualTreeHelper.GetDpi(this).DpiScaleX);
-            if(image.Source==null)Files.FillIcon(image,path,null,sourcePixels,!Profile.ArrowsOff);
-        };
+        iconViews.Add((entry,image));
         icon.Children.Add(image);
         entry.Width=Math.Max(74,size+(Profile.FollowDesktopSize?20:30));entry.Margin=new(1,3,1,3);
         IconLabel.BindToolTip(entry,text);
@@ -445,6 +457,7 @@ internal sealed partial class TileWindow : Window {
         if(!Tile.Locked)menu.Items.Add(MI("\uE8AC","重命名",()=>Dispatcher.BeginInvoke(BeginEdit)));
         menu.Items.Add(MI("\uE790","格子外观…",()=>Manager.ShowSettings(Settings.StylePage,Tile)));
         menu.Items.Add(AlignmentMenu());
+        if(!Tile.Mapped)menu.Items.Add(TabMenu());
         var sort=MI("\uE8CB","排列方式",()=>{});
         var choices=new[]{"手动","名称","类型","修改时间"};
         var icons=new[]{"\uE7C9","\uE8D2","\uE8A5","\uE823"};
@@ -462,8 +475,11 @@ internal sealed partial class TileWindow : Window {
         menu.Items.Add(MI("\uE8A7","新建应用快捷方式…",()=>Dispatcher.BeginInvoke(()=>WithMenu(()=>Manager.NewShortcut(this)))));
         menu.Items.Add(MI("\uE738","移除格子…",()=>Manager.Remove(Tile),danger:true));
         menu.Items.Add(Divider());
+#if QIGE_VIRTUAL
+        menu.Items.Add(MI("\uE91B","纯净壁纸模式",()=>Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle,new Action(Manager.ToggleClean))));
+#endif
         menu.Items.Add(MI("\uE713","设置中心",()=>Manager.ShowSettings()));
-        menu.Items.Add(MI("\uE7E8","退出栖格桌面",Manager.Quit));
+        menu.Items.Add(MI("\uE7E8","退出整理",()=>Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle,new Action(Manager.Quit))));
         Popup(menu);
     }
 }

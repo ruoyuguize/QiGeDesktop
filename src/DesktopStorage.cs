@@ -113,7 +113,8 @@ internal sealed partial class DesktopStorage {
 #endif
     internal string[] Apply(Profile profile,Action<Batch> change,Action<Profile> save){
         var batch=new Batch(this);
-        var tiles=profile.Tiles.Select(t=>(tile:t,paths:t.Paths.ToArray(),inbox:t.Inbox)).ToArray();
+        var tiles=profile.Tiles.Select(t=>(tile:t,paths:t.Paths.ToArray(),inbox:t.Inbox,
+            pages:t.Tabs?.Membership.ToList())).ToArray();
         var excluded=profile.Excluded.ToArray();
         try{
             change(batch);
@@ -124,6 +125,7 @@ internal sealed partial class DesktopStorage {
             profile.Tiles.Clear();
             foreach(var row in tiles){
                 row.tile.Paths.Clear();row.tile.Paths.AddRange(row.paths);row.tile.Inbox=row.inbox;
+                if(row.tile.Tabs!=null&&row.pages!=null)row.tile.Tabs.Membership=row.pages;
                 profile.Tiles.Add(row.tile);
             }
             profile.Excluded.Clear();profile.Excluded.AddRange(excluded);

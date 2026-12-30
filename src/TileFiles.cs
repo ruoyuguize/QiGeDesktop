@@ -5,6 +5,7 @@ internal static class TileFiles {
     internal static string LegacyRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"栖格文件");
     internal static bool Exists(string path)=>path.StartsWith("::{",StringComparison.Ordinal)&&Guid.TryParse(path.Substring(2),out _)||File.Exists(path)||Directory.Exists(path);
     internal static string[] Visible(Tile t)=>t.Paths.Where(Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    internal static string[] VisiblePage(Tile t)=>t.PagePaths.Where(Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     internal static bool AtDesktop(string path,IEnumerable<string> roots)=>
         path.StartsWith("::")||roots.Any(root=>Profile.Eq(Path.GetDirectoryName(path)??"",root));
     internal static DragDropEffects Effect(IDataObject data,DragDropEffects allowed,Tile tile){
@@ -24,9 +25,10 @@ internal static class TileFiles {
                 if(!shell&&!Platform.Absolute(raw))throw new IOException("需要完整文件路径。");
                 var path=shell?raw:Platform.TrimEnd(Path.GetFullPath(raw));
                 if(!Exists(path))throw new IOException("路径不可用。");
-                if(tile.Paths.Contains(path,StringComparer.OrdinalIgnoreCase))continue;
-                if(total>=500)throw new IOException("格子已满，请新建一个格子。");
-                if(config.Assign(tile,path)){added++;total++;}
+                var existing=tile.Paths.FindIndex(p=>Profile.Eq(p,path));
+                if(existing>=0&&(tile.Tabs==null||tile.Tabs.PageAt(existing)==tile.ActiveTab))continue;
+                if(existing<0&&total>=500)throw new IOException("格子已满，请新建一个格子。");
+                if(config.Assign(tile,path)){added++;if(existing<0)total++;}
             }catch(Exception ex){errors.Add(Path.GetFileName(raw)+"  "+ex.Message);}
         }
         error=errors.Count==0?"":"有 "+errors.Count+" 项未加入格子\n"+string.Join("\n",errors.Take(5));
@@ -47,7 +49,7 @@ internal static class TileFiles {
                 foreach(var path in Directory.EnumerateFileSystemEntries(dir)){
                     if(Profile.Eq(Path.GetFileName(path),"desktop.ini")||!known.Add(path))continue;
                     if(tile==null||tile.Paths.Count>=500)tile=config.NewGroup("旧版文件 "+(++recovered));
-                    tile.Paths.Add(path);
+                    tile.AppendPath(path,0);
                 }
             }
         }

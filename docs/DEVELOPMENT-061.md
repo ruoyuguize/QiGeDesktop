@@ -1,0 +1,139 @@
+# 栖格桌面 0.6.1 开发交接
+
+[项目首页](../README.md) · [使用说明](USAGE-060.md) · [验证与测速](VERIFY-060.md) · [Wallpaper Engine 实机验证](WALLPAPER-061.md)
+
+在另一台电脑上只想试用交互壁纸时，下载 [v0.6.1 安装包](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.6.1) 即可。需要修改代码时，使用下面的构建流程。正式版从 `build-virtual.ps1 -Installed` 生成，安装版与发布的便携版使用同一套程序文件。
+
+## 从 0.5.19 接手
+
+| 变化 | 开发时应保留的行为 |
+| --- | --- |
+| 0.6.0 新增桌面右键和纯净壁纸 | 退出后仍可从右键启动。纯净模式暂时隐藏全部图标和格子，退出模式时恢复此前的整理状态。普通临时隐藏则让 Windows 显示原生图标。 |
+| 0.6.0 新增多屏布局记忆 | 按显示器组合、位置、分辨率和缩放保留最近 12 套格子位置与尺寸。分组、文件顺序和标签页共用。 |
+| 0.6.0 新增格子标签页与外观选项 | 普通格可分 12 页、跨页拖动和分别排序。只有一页时隐藏页签栏。映射格仍显示真实目录。标题字号和边框强度可按格调整。 |
+| 0.6.0 优化图标与刷新 | 加载可见行及上下各一行的图像，收起约 8 秒后释放闲置资源，保留选择状态。目录监听出错时重建监听，可在桌面概览手动同步。 |
+| 0.6.1 缩短响应时间 | 已运行时先发送单实例事件。首次启动并行加载布局与初始化界面，尽早提交桌面分组。纯净模式只取路径，设置中心直接打开目标页并复用导航。 |
+
+## 在新电脑上构建
+
+建议在 Windows 11 x64 已登录的交互会话中使用 PowerShell 7、Git 和 .NET 10 SDK。程序目标为 x64 的 .NET Framework 4.8，使用 WPF。下面复用已发布的原生组件，首次构建还需访问 NuGet，打包脚本会下载并校验 Inno Setup 6.7.3 和简体中文语言文件。仅在重编原生组件或编译右键测试工具时需要 MinGW-w64。
+
+### 1. 获取同版本代码与运行文件
+
+在新目录中检出标签。也可从发布页下载 `QiGeDesktop-0.6.1-source.zip`，解压后进入含 `build-virtual.ps1` 的目录，跳过 Git 步骤。下列各段在同一个 PowerShell 窗口中运行。
+
+~~~powershell
+git clone --branch v0.6.1 --single-branch https://github.com/ruoyuguize/QiGeDesktop.git QiGeDesktop-061
+Set-Location -LiteralPath .\QiGeDesktop-061
+git switch -c work-061
+~~~
+
+`-Sdk` 指向含 `dotnet.exe` 的目录。`-Runtime` 指向已解压、直接含四个原生 DLL 的应用目录。下面先校验发布包再定位该目录。已自行下载时也可在核对 SHA-256 后手动指定这两个变量。
+
+~~~powershell
+$ErrorActionPreference = 'Stop'
+$sdk = Split-Path -Parent (Get-Command dotnet.exe).Source
+& "$sdk\dotnet.exe" --list-sdks
+$base = 'https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.1'
+$name = 'QiGeDesktop-0.6.1-win-x64.zip'
+$cache = Join-Path $PWD ('.build\runtime-061-' + [guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($cache)
+$zip = Join-Path $cache $name
+$sums = Join-Path $cache 'SHA256SUMS.txt'
+Invoke-WebRequest "$base/SHA256SUMS.txt" -OutFile $sums
+Invoke-WebRequest "$base/$name" -OutFile $zip
+$pattern = '^([A-Fa-f0-9]{64})\s+\*?' + [regex]::Escape($name) + '$'
+$entry = @(Select-String -LiteralPath $sums -Pattern $pattern)
+if ($entry.Count -ne 1 -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $entry[0].Matches[0].Groups[1].Value) {
+    throw '便携包与发布页校验文件不一致，请核对版本和下载内容。'
+}
+Expand-Archive -LiteralPath $zip -DestinationPath "$cache\payload"
+$dll = @(Get-ChildItem -LiteralPath "$cache\payload" -File -Recurse -Filter QiGeIconView17.dll)
+if ($dll.Count -ne 1) { throw '请确认已完整解压 0.6.1 x64 便携版。' }
+$runtime = $dll[0].DirectoryName
+~~~
+
+保留该目录的许可及说明文件。`build-virtual.ps1` 会复制 `ExplorerTAP.dll`、`QiGeTrayPosition.dll`、`QiGeAppearance.dll` 和配套声明，`-UseReleaseComponent` 另行校验并复制 `QiGeIconView17.dll`。主程序与托管依赖由项目重新构建。
+
+### 2. 先跑隔离检查
+
+~~~powershell
+.\build-virtual.ps1 -Sdk $sdk -Runtime $runtime -Installed -UseReleaseComponent -Checks
+$checkExe = Join-Path $PWD '.build\virtual061\checks\栖格桌面.exe'
+$out = Join-Path $PWD ('.build\verify-061-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$p = Start-Process -FilePath $checkExe -ArgumentList @('--verify', ('"' + $out + '"')) -WindowStyle Hidden -Wait -PassThru
+$log = Join-Path $out 'verification.txt'
+Get-Content -LiteralPath $log -Tail 6
+if ($p.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -Pattern '^failures=0$')) {
+    Select-String -LiteralPath $log -Pattern '^FAIL |Exception'
+    throw '应用检查失败，请查看完整记录。'
+}
+~~~
+
+检查程序依靠 `--verify` 进入独立配置和样本目录，测试中会创建 WPF 窗口。直接双击带 `-Installed -Checks` 的程序仍可能进入正式配置。检查目录和截图均留在 `.build`，不要用它们制作发布包。
+
+### 3. 构建正式版和安装包
+
+~~~powershell
+.\build-virtual.ps1 -Sdk $sdk -Runtime $runtime -Installed -UseReleaseComponent
+.\installer\compile.ps1 -VirtualInstalled
+.\tests\installer.ps1 -VirtualInstalled
+$app = Join-Path $PWD '.build\virtual-installed\栖格桌面'
+(Get-Item -LiteralPath "$app\栖格桌面.exe").VersionInfo.FileVersion
+Get-FileHash -LiteralPath '.\dist\栖格桌面-0.6.1-安装程序-x64.exe' -Algorithm SHA256
+~~~
+
+主程序文件版本应为 `0.6.1.0`。便携版取 `$app` 中的全套文件。安装包和对应的 `.sha256` 位于 `dist`。安装测试使用单独的产品标识、模拟桌面和菜单注册项，会在当前账户下临时创建测试开始菜单入口。安装包重新编译后的摘要可能与发布包不同。
+
+### 4. 修改原生代码时
+
+只改 [桌面显示组件](../native/virtual/icon-display.cpp) 时，沿用 `-Runtime $runtime` 并去掉 `-UseReleaseComponent`，让脚本调用 x64 `g++.exe`。若同时修改任务栏组件，准备同一工具目录下的 `g++.exe` 和 `dlltool.exe`，执行以下步骤。
+
+~~~powershell
+.\build.ps1 -Sdk $sdk
+$runtime = Join-Path $PWD '.build\compact\栖格桌面'
+.\build-virtual.ps1 -Sdk $sdk -Runtime $runtime -Installed -Checks
+~~~
+
+使用第 2 步的 `--verify` 命令验证新组件，然后重复第 3 步，保持去掉 `-UseReleaseComponent`。`build.ps1` 单独生成的默认程序使用 0.5.15 的旧收纳逻辑，此处只使用它生成的公共组件和说明。任务栏构建从固定上游包提取 `ExplorerTAP.dll`，其来源和离线缓存方式见 [TTB-052.md](TTB-052.md) 与 [原生构建脚本](../native/ttb/build.ps1)。
+
+## 配置、升级与回退
+
+| 运行方式 | 配置目录与影响 |
+| --- | --- |
+| 安装版、发布便携版、`-Installed` 正常启动 | 共用 `%USERPROFILE%\.QiGeDesktop`。只有安装程序会注册当前用户的桌面右键命令和开始菜单入口。 |
+| 省略 `-Installed` 的虚拟预览版 | 输出在 `dist\0.6.1-virtual\栖格桌面`。沿用 `%USERPROFILE%\.QiGeDesktop-Preview-060`，首次建档优先读取 `.QiGeDesktop-Preview-0517`，无旧预览布局时从正式配置导入或新建。 |
+| `-Checks` 并指定 `--verify` | 使用本次测试的独立目录。测试报告由 `verification.txt` 和截图组成。 |
+
+预览版与正式版共享真实文件和系统桌面，配置隔离只保护偏好。切换程序前先退出当前实例。开发机切换回旧版前先备份整个正式配置目录、桌面和旧收纳目录中的原件。旧版重写布局时可能丢弃新的标签页和外观字段。回退时退出栖格，使用对应版本的程序和升级前配置快照。
+
+`layout.json` 记录格子与路径，`screen-layouts.json` 保存屏幕组合，`before-sort.json` 用于撤销整理。`taskbar.json`、`audio.json` 分别保存任务栏与音频偏好。`desktop-return.json` 供旧收纳版本核对归还记录，遇到旧路径问题时保留。换机前另行复制原件，复核映射目录和音频设备。不要将用户配置、恢复记录、显示器标识、截图或诊断日志加入仓库和发布包。
+
+## 代码入口与需要保持的约束
+
+| 模块 | 调试入口 |
+| --- | --- |
+| 启动与右键 | [Program.cs](../src/Program.cs) 的 `Main` 先尝试通知已有实例，`Run` 处理首次启动和特殊命令。[DesktopModes.cs](../src/DesktopModes.cs) 把事件切回 UI 线程。安装程序在 `HKCU\Software\Classes\DesktopBackground\shell` 写入 `QiGe.Desktop` 与 `QiGe.Desktop.Wallpaper` 两条直接命令，分别传 `--toggle-organize`、`--clean`。开始菜单传 `--settings`。 |
+| 桌面与壁纸 | [VirtualIcons.cs](../src/VirtualIcons.cs) 将待收纳路径发布给 [QiGeIconView17](../native/virtual/icon-display.cpp)。原生组件在 Explorer 的桌面视图临时移除和归还项目，并监测客户端存活。文件保留原位置。纯净模式通过 [DesktopSnapshot.ReadPaths](../src/DesktopSnapshot.cs) 收集可见项，退出时撤销本次隐藏。格子保持独立小窗口，避免在格外铺设接收输入的窗口。 |
+| 标签页与图标 | [TileTabs.cs](../src/TileTabs.cs) 通过 `Membership` 将页号与 `Tile.Paths` 按索引关联。拖放、去重、删除和排序须同步维护两者。视图只加载当前页，桌面过滤覆盖所有页。[TileTabsView.cs](../src/TileTabsView.cs) 提供页签交互，[IconViewport.cs](../src/IconViewport.cs) 管理可视范围。调整排序时也要核对图像和卡片顺序。 |
+| 屏幕与任务栏 | [ScreenLayouts.cs](../src/ScreenLayouts.cs) 等屏幕变化稳定约 1.5 秒后再应用布局，[WorkArea.cs](../src/WorkArea.cs) 处理任务栏和可用工作区。[TaskbarSession.cs](../src/TaskbarSession.cs) 管理原生外观和位置保护。任务栏依赖 `ExplorerTAP.dll`、`QiGeAppearance.dll` 和 `QiGeTrayPosition.dll`，无需单独启动 TranslucentTB。 |
+| 文件和卸载 | [VirtualDesktop.cs](../src/VirtualDesktop.cs) 处理虚拟拖放，[DesktopStorage.cs](../src/DesktopStorage.cs) 兼容历史原件。[UninstallCommand.cs](../src/UninstallCommand.cs) 与 [UninstallRestore.cs](../src/UninstallRestore.cs) 负责卸载前的检查和旧原件归还。普通退出不执行卸载搬移。 |
+
+## 验收与排障
+
+0.6.1 使用第 2 步的 `--verify`、第 3 步的 `tests/installer.ps1 -VirtualInstalled` 和下方只读诊断。安装版正在运行时，可在正常整理状态使用 `.\tests\verify.ps1`。进入纯净模式后改用 `.\tests\verify.ps1 -Pure`。两个命令均不会切换模式。请用本次发布的脚本，旧脚本会将已分组项目误报为缺失。
+
+- **发布目录报错**　[安装编译脚本](../installer/compile.ps1) 检查文件清单、版本和原生组件摘要。请从干净的源码目录重建同一批产物，避免混入其他版本的 DLL 和测试输出。修改原生组件后重新生成主程序以更新内置摘要。
+- **右键没有入口**　检查是否运行了安装程序。Windows 11 可先打开“显示更多选项”。按[菜单验证步骤](VERIFY-060.md)执行 `--list`，确认两条命令都指向当前安装路径。便携版单独运行不会重新注册旧的命令。
+- **桌面图标不符合预期**　先确认 Windows 已启用“显示桌面图标”，检查腾讯桌面整理等冲突，再到桌面概览点击“重新同步”。安装版运行时应看到 `Menu = True`。正常整理稳定后应检查 `Virtual region=0`、`detached` 与 `grouped` 数值相等，`residual` 和 `missingLoose` 为零。此时 `Missing` 会计入已收纳的桌面文件系统项。纯净模式下应查看 `Shell = 0`、可见格子数为零以及退出后的恢复情况，额外隐藏的未分组项会计入 `missingLoose`。
+- **性能和壁纸**　按[验证与测速](VERIFY-060.md)分别记录启动、纯净模式及设置首开时间。双屏命中检查不能证明实际壁纸响应。按[实机清单](WALLPAPER-061.md)复核并记录 Wallpaper Engine 版本、壁纸和显示器组合，另行验证物理插拔。
+
+在已登录的交互会话中，可用刚构建的正式版读取同一账户的桌面状态。以下命令不启动整理。报告仅用于本机排障。
+
+~~~powershell
+$probe = Join-Path $PWD '.build\virtual061\desktop-state.txt'
+[void][IO.Directory]::CreateDirectory((Split-Path -Parent $probe))
+$p = Start-Process -FilePath "$app\栖格桌面.exe" -ArgumentList @('--probe-readonly', ('"' + $probe + '"')) -WindowStyle Hidden -Wait -PassThru
+if ($p.ExitCode -ne 0) { throw '读取失败，请检查报告旁的 .error.txt 文件。' }
+Get-Content -LiteralPath $probe
+~~~

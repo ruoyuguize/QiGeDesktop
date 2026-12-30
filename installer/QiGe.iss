@@ -93,6 +93,23 @@ Source: "{#Payload}\使用说明.txt"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{userprograms}\{#Title}"; Filename: "{app}\{#ExeName}"; Parameters: "--settings"; WorkingDir: "{app}"; Comment: "QiGe Desktop 桌面整理与设置中心"
 Name: "{#DesktopDir}\{#Title}"; Filename: "{app}\{#ExeName}"; WorkingDir: "{app}"; Check: WantsDesktopLink
 
+#ifdef DisplayHash
+; Static per-user Shell verbs also work after the organizer has fully exited.
+; Keep installer fixtures outside of the live DesktopBackground branch.
+#ifdef InstallCheck
+  #define MenuKey "Software\QiGeDesktop.InstallerMenuTest"
+#else
+  #define MenuKey "Software\Classes\DesktopBackground\shell\QiGe.Desktop"
+#endif
+[Registry]
+Root: HKCU; Subkey: "{#MenuKey}"; ValueType: string; ValueName: "MUIVerb"; ValueData: "栖格桌面 · 开启或退出整理"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "{#MenuKey}"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#ExeName}"",0"
+Root: HKCU; Subkey: "{#MenuKey}\command"; ValueType: string; ValueData: """{app}\{#ExeName}"" --toggle-organize"
+Root: HKCU; Subkey: "{#MenuKey}.Wallpaper"; ValueType: string; ValueName: "MUIVerb"; ValueData: "栖格桌面 · 纯净壁纸模式"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "{#MenuKey}.Wallpaper"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#ExeName}"",0"
+Root: HKCU; Subkey: "{#MenuKey}.Wallpaper\command"; ValueType: string; ValueData: """{app}\{#ExeName}"" --clean"
+#endif
+
 [Run]
 Filename: "{app}\{#ExeName}"; Parameters: "--startup"; Description: "启动{#Title}，显示桌面格子"; Flags: nowait postinstall skipifsilent
 

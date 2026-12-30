@@ -19,12 +19,14 @@ $desktopLink=Join-Path $dir "测试桌面\$name.lnk"
 $desktopRestore=Join-Path $dir "测试桌面\$restoreName.lnk"
 $reg='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\QiGeDesktop.InstallerTest_is1'
 $runKey='HKCU:\Software\QiGeDesktop.InstallerTest'
+$menuKey='HKCU:\Software\QiGeDesktop.InstallerMenuTest'
 $runName='QiGe.Desktop.InstallerTest'
 $testUser=Join-Path $dir '测试用户'
 $dataDirs=@("$testUser\.QiGeDesktop","$testUser\Local\QiGeDesktop")
 $marker=Join-Path $dataDirs[0] 'restore-icons.pending'
 $token=[guid]::NewGuid().ToString('N')
 $owned=@('layout.json','layout.json.bak','before-sort.json','before-sort.json.bak','error.log','taskbar.json',"taskbar.json.$token.tmp",'audio.json',"audio.json.$token.tmp",
+         'screen-layouts.json','screen-layouts.json.bak',"screen-layouts.json.$token.tmp",
          'desktop-return.json',"desktop-return.json.$token.tmp",'desktop-return.json.damaged-20261225-153045123',
          'desktop-owner.txt',"desktop-owner.txt.$token.tmp",
          'taskbar-engine.txt',"taskbar-engine.txt.$token.tmp",
@@ -52,7 +54,7 @@ $component=Join-Path $dataDirs[0] 'Taskbar\2026.4-x64'
 $assets=@('TranslucentTB.exe','ExplorerHooks.dll','ExplorerTAP.dll','Xaml.dll','ProgramLog.dll','resources.pri','settings.json',
           'Assets\SplashScreen.jpeg','Assets\SplashScreen.scale-400.jpeg')
 if((Test-Path -LiteralPath $reg) -or (Test-Path -LiteralPath $startLink) -or (Test-Path -LiteralPath $restoreLink) -or (Test-Path -LiteralPath $dir) -or
-   (Test-Path -LiteralPath $runKey)){
+   (Test-Path -LiteralPath $runKey) -or (Test-Path -LiteralPath $menuKey) -or (Test-Path -LiteralPath "$menuKey.Wallpaper")){
     throw '已有安装验证记录，停止以免覆盖。'
 }
 & "$root\installer\compile.ps1" -InstallCheck -VirtualInstalled:$VirtualInstalled
@@ -324,6 +326,13 @@ try{
     }
     Write-Output "PASS $count 个安装文件逐一校验"
     Assert-QiGe (!(Test-Path -LiteralPath $runKey)) '全新安装不添加自启项'
+    if($VirtualInstalled){
+        $verbs=@{''='toggle-organize';'.Wallpaper'='clean'}
+        foreach($verb in $verbs.Keys){
+            $cmd=(Get-Item -LiteralPath "$menuKey$verb\command").GetValue('')
+            Assert-QiGe ($cmd -eq ('"'+$app+'" --'+$verbs[$verb])) "桌面菜单 $($verbs[$verb]) 的可执行路径与参数"
+        }
+    }
     # The test setup uses a private registry key, never Windows' Run key.
     [void](New-Item -Path $runKey -ErrorAction Stop)
     $before='"'+$dir+'\旧版\栖格桌面.exe" --startup'
@@ -350,6 +359,7 @@ try{
     Assert-QiGe (!(Test-Path -LiteralPath $desktopLink) -and !(Test-Path -LiteralPath $desktopRestore) -and
                  (Test-Path -LiteralPath $startLink) -and !(Test-Path -LiteralPath $restoreLink)) '取消桌面快捷方式后只保留设置中心入口'
     Invoke-QiGeUninstall 'uninstall'
+    Assert-QiGe (!(Test-Path -LiteralPath $menuKey) -and !(Test-Path -LiteralPath "$menuKey.Wallpaper")) '卸载移除自己的桌面菜单'
     Assert-QiGe ($null -eq (Get-Item -LiteralPath $runKey).GetValue($runName)) '卸载移除自身模拟启动项'
     Assert-QiGeFixtures $false
     Remove-QiGeFixtures

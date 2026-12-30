@@ -107,6 +107,11 @@ internal sealed partial class TileWindow {
         surface.IsVisibleChanged+=(_,_)=>{if(!surface.IsVisible)EndBand(true);};
         PreviewKeyDown+=(_,e)=>{
             if(itemEdit!=null||editing||Keyboard.FocusedElement is TextBoxBase)return;
+            var mods=Keyboard.Modifiers;
+            if(!e.Handled&&e.Key==Key.Tab&&Tile.Tabs!=null&&!Tile.Folded&&!IsBusy&&Mouse.Captured==null&&
+               (mods==ModifierKeys.Control||mods==(ModifierKeys.Control|ModifierKeys.Shift))){
+                e.Handled=true;CycleTab(mods.HasFlag(ModifierKeys.Shift));return;
+            }
             if(HandleItemKey(e))return;
             if(e.Key==Key.Delete){Manager.OnIconKey(this,e);return;}
             if(e.Key!=Key.Escape||editing||menu)return;

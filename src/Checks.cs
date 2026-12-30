@@ -555,6 +555,14 @@ internal static class Checks {
             TileAlignment.Checks(Expect);
             TaskbarChecks.Configuration(work,Expect);
             AudioChecks.Run(Expect);
+            Expect(Program.CommandSignal("--clean")==@"Local\QiGe.Desktop.Clean"&&
+                   Program.CommandSignal("--toggle-organize")==@"Local\QiGe.Desktop.ToggleOrganize"&&
+                   Program.CommandSignal("--settings")==@"Local\QiGe.Desktop.OpenSettings"&&
+                   Program.CommandSignal("--quit")==@"Local\QiGe.Desktop.Quit","右键和设置命令沿用单实例事件");
+            Expect(new[]{"--startup","--probe-readonly","--uninstall-restore","--verify","--restore",""}.All(s=>Program.CommandSignal(s)==null),
+                "启动、检测和恢复不走交互指令路径");
+            ScreenLayoutChecks.Run(Expect);
+            TileTabChecks.Run(Expect);
             Expect(new[]{"NativeFolderView","ShellPane","NativeViewChecks"}.All(name=>typeof(Manager).Assembly.GetType("QiGe."+name)==null),
                 "格内仅使用栖格卡片和排序逻辑，不加载独立资源管理器视图");
             GridChecks(Expect);
@@ -641,14 +649,19 @@ internal static class Checks {
             await TileWindow.CheckReorder(work,output,Expect);
             await IconLabelChecks.Run(work,output,Expect);
             await TileWindow.CheckItemEditor(work,output,Expect);
-            var settings=new Settings(manager);settings.Show();await Task.Delay(300);
+            var settings=new Settings(manager,Settings.StylePage,manager.Config.Tiles[1]);settings.Show();await Task.Delay(300);
+            Expect(Children<Slider>(settings).Any(c=>AutomationProperties.GetName(c)=="圆角弧度"),"设置中心首次显示直接打开指定页面");
+            var navigationButton=Children<Button>(settings).First(b=>AutomationProperties.GetName(b)=="格子与图标");
             for(int i=0;i<=Settings.AudioPage;i++){settings.Go(i);await Task.Delay(70);SavePicture((FrameworkElement)settings.Content,Path.Combine(output,"settings-"+i+".png"));}
+            Expect(Children<Button>(settings).Contains(navigationButton),"切换设置页面复用导航，不重复生成控件");
             await SettingsChecks(settings,manager,output,Expect);
             var chosen=manager.Config.Tiles[1];settings.Go(Settings.StylePage,chosen);settings.UpdateLayout();
             var sliders=Children<Slider>(settings).ToArray();
-            sliders.Single(s=>s.Maximum==32).Value=27;sliders.Single(s=>s.Maximum==100).Value=42;
+            Slider Named(string name)=>sliders.Single(s=>AutomationProperties.GetName(s)==name);
+            Named("圆角弧度").Value=27;Named("背景透明度").Value=42;
+            Named("标题字号").Value=18;Named("边框强度").Value=36;
             {
-                var transparency=sliders.Single(s=>s.Maximum==100);
+                var transparency=Named("背景透明度");
                 var radius=sliders.Single(s=>s.Maximum==32);
                 foreach(var slider in new[]{transparency,radius}){
                     var thumb=Children<Thumb>(slider).Single();
@@ -673,7 +686,8 @@ internal static class Checks {
             }
             Children<Button>(settings).First(b=>b.ToolTip?.ToString()?.Contains("湖蓝")==true).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Store.Save(manager.Config);var styled=Store.Load();
-            Expect(styled.Tiles[1].ColorHex==Tones[4]&&styled.Tiles[1].Radius==27&&styled.Tiles[1].Opacity==58&&styled.RadiusOf(styled.Tiles[0])==12,"外观页色块和两条滑动条仅修改选中格子，重载保持");
+            Expect(styled.Tiles[1].ColorHex==Tones[4]&&styled.Tiles[1].Radius==27&&styled.Tiles[1].Opacity==58&&styled.RadiusOf(styled.Tiles[0])==12,"外观页色块和透明度、圆角仅修改选中格子，重载保持");
+            Expect(styled.Tiles[1].TitleSize==18&&styled.Tiles[1].EdgeOpacity==36&&styled.TitleSizeOf(styled.Tiles[0])==15&&styled.EdgeOpacityOf(styled.Tiles[0])==100,"标题字号和边框强度按格保存");
             styled.Style(null,opacity:70);
             Expect(styled.Tiles.All(t=>styled.OpacityOf(t)==70)&&styled.Tiles[1].Radius==27,"统一调整透明度保留独立圆角");
             SavePicture((FrameworkElement)settings.Content,Path.Combine(output,"appearance.png"));
@@ -684,6 +698,7 @@ internal static class Checks {
                 !Manager.OpenOnClick(2,ModifierKeys.Shift)&&!Manager.OpenOnClick(2,ModifierKeys.Control),
                 "修饰键多选不会误触双击打开");
             manager.LoadTestMetrics();
+            IconResourceChecks.Run(Expect);
             var standalone=new Tile{Title="文件测试",Width=310,Height=190,Auto=false,Paths=new(){fn}};
             var real=new TileWindow(standalone,manager.Config,manager,staged:true);
             real.Show();real.Place();await Task.Delay(120);
@@ -795,6 +810,22 @@ internal static class Checks {
             await ScrollChecks(manager,work,output,Expect);
             manager.Start(false);await Task.Delay(300);
             Expect(manager.Settings==null||manager.Conflict,"普通启动不弹设置中心");
+#if QIGE_VIRTUAL
+            if(!manager.Conflict){
+                string ModeConfig()=>System.Text.Json.JsonSerializer.Serialize(manager.Config,Store.Json);
+                string beforeMode=ModeConfig();
+                manager.ToggleClean();
+                Expect(manager.Clean&&manager.Hidden&&!manager.Paused,"纯净壁纸模式隐藏格子并维持整理状态");
+                manager.Toggle();
+                Expect(!manager.Clean&&!manager.Hidden,"格子显隐快捷键可退出纯净模式");
+                manager.Toggle();manager.ToggleClean();manager.ToggleClean();
+                Expect(manager.Hidden&&!manager.Clean,"从临时隐藏进入纯净模式再退出时恢复先前状态");
+                manager.Toggle();manager.Pause();manager.ToggleClean();manager.ToggleClean();
+                Expect(manager.Paused&&!manager.Hidden&&!manager.Clean,"暂停时纯净模式往返后仍保持暂停");
+                manager.ToggleOrganizing();
+                Expect(!manager.Paused&&!manager.Hidden&&beforeMode==ModeConfig(),"右键开启整理恢复暂停且保留全部布局数据");
+            }
+#endif
             manager.ShowSettings();
             Expect(manager.Settings?.IsVisible==true&&manager.Settings.ShowInTaskbar&&!Native.IsDesktopTool(Native.Handle(manager.Settings)),"设置中心显示任务栏图标，保留窗口切换入口");
             SavePicture((FrameworkElement)manager.Settings!.Content,Path.Combine(output,"home.png"));

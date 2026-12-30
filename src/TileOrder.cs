@@ -31,6 +31,7 @@ internal sealed partial class TileWindow {
         scroll.ScrollChanged+=(_,_)=>{if(insertPoint is {} p)InsertAt(p.Position,p.SameTile);};
     }
     void ClearInsertion(){
+        MarkDropTab(-1);
         insertPoint=null;
         scrollDrag?.Stop();
         insertion.Visibility=Visibility.Collapsed;
@@ -50,6 +51,13 @@ internal sealed partial class TileWindow {
     internal TileSlot? InsertAt(Native.Pt screen,bool sameTile=false)=>
         InsertAt(surface.PointFromScreen(new Point(screen.X,screen.Y)),sameTile);
     internal TileSlot? InsertAt(Point p,bool sameTile=false){
+        int tab=TabAt(p);
+        if(tab>=0){
+            ClearInsertion();
+            MarkDropTab(tab);
+            return null;
+        }
+        MarkDropTab(-1);
         // An incoming item follows the destination's automatic order. Only
         // dragging within this tile can override that order on a real move.
         if((!sameTile&&Tile.Sort!=0)||Tile.Folded||!surface.IsVisible||
@@ -122,11 +130,12 @@ internal sealed partial class TileWindow {
             var stored=Tile.Paths.Where(shown.Contains).ToArray();
             if(stored.Length!=visible.Count||!shown.SetEquals(stored))return false;
             if(Tile.Sort==0&&!stored.SequenceEqual(visible,StringComparer.OrdinalIgnoreCase))return false;
-            if(Tile.Sort!=0&&visible.Count==500&&Tile.Paths.Count>visible.Count){
+            if(Tile.Sort!=0&&visible.Count==500&&Tile.PagePaths.Skip(500).Any()){
                 // The first 500 sorted items may be scattered throughout an
                 // imported layout. Keep them visible when switching to manual.
-                Tile.Paths.RemoveAll(shown.Contains);
-                Tile.Paths.InsertRange(0,order);
+                order.AddRange(Tile.PagePaths.Where(path=>!shown.Contains(path)));
+                for(int i=0,j=0;i<Tile.Paths.Count;i++)
+                    if(Tile.Tabs==null||Tile.Tabs.PageAt(i)==Tile.ActiveTab)Tile.Paths[i]=order[j++];
             }else{
                 // Leave offline references in their existing slots.
                 for(int i=0,j=0;i<Tile.Paths.Count;i++)
@@ -135,8 +144,19 @@ internal sealed partial class TileWindow {
         }
         Tile.Sort=0;
         // Keep image sources, selection, scroll offset and all other windows intact.
+        var movedViews=iconViews.Where(v=>selected.Contains(v.Card.Path)).ToArray();
+        iconViews.RemoveAll(v=>selected.Contains(v.Card.Path));
+        iconViews.InsertRange(at,movedViews);
         foreach(var card in moving)items.Children.Remove(card);
         foreach(var card in moving)items.Children.Insert(at++,card);
+        // A drag across the viewport boundary can change which images are
+        // needed even though the scroll offset and number of items are unchanged.
+        if(loadedIcons.End-loadedIcons.Start<iconViews.Count){
+            for(int i=0;i<iconViews.Count;i++)
+                if(i<loadedIcons.Start||i>=loadedIcons.End)Files.ReleaseIcon(iconViews[i].Image);
+            loadedIcons=default;
+            QueueIconUpdate();
+        }
         Manager.Changed();
         return true;
     }

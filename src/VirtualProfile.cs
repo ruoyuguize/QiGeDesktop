@@ -6,8 +6,8 @@ internal static class VirtualProfile {
     static string Home=>Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     internal static string SourceDir=>Path.Combine(Home,".QiGeDesktop");
     internal static string SourceJournal=>Path.Combine(SourceDir,"desktop-return.json");
-    static string PreviousDir=>Path.Combine(Home,".QiGeDesktop-Preview-0516");
-    internal static string PreviewDir=>Path.Combine(Home,".QiGeDesktop-Preview-0517");
+    static string PreviousDir=>Path.Combine(Home,".QiGeDesktop-Preview-0517");
+    internal static string PreviewDir=>Path.Combine(Home,".QiGeDesktop-Preview-060");
 
     // Run only after winning the single-instance mutex. All subsequent saves,
     // undo snapshots, taskbar state and audio preferences use the preview root.

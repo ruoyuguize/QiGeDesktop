@@ -87,6 +87,7 @@ var S: String;
 begin
   S := Lowercase(Name);
   Result := (S = 'layout.json') or (S = 'layout.json.bak') or (S = 'taskbar.json') or (S = 'audio.json') or
+    (S = 'screen-layouts.json') or (S = 'screen-layouts.json.bak') or
     (S = 'before-sort.json') or (S = 'before-sort.json.bak') or (S = 'desktop-return.json') or (S = 'error.log') or
     (S = 'taskbar-engine.txt') or (S = 'desktop-owner.txt');
   if Result then Exit;
@@ -97,6 +98,7 @@ begin
     Exit;
   end;
   if Pos('layout.json.', S) = 1 then Delete(S, 1, Length('layout.json.'))
+  else if Pos('screen-layouts.json.', S) = 1 then Delete(S, 1, Length('screen-layouts.json.'))
   else if Pos('desktop-return.json.', S) = 1 then Delete(S, 1, Length('desktop-return.json.'))
   else if Pos('desktop-owner.txt.', S) = 1 then Delete(S, 1, Length('desktop-owner.txt.'))
   else if Pos('audio.json.', S) = 1 then Delete(S, 1, Length('audio.json.'))

@@ -1,5 +1,5 @@
 # Inspect the actual installation in the logged-in Windows session. No synthetic input.
-param([string]$AppDir,[string]$Output)
+param([string]$AppDir,[string]$Output,[switch]$Pure)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 if(!$AppDir){
@@ -20,11 +20,35 @@ if($p.ExitCode){throw "只读诊断失败 $($p.ExitCode)"}
 $data=Get-Content -LiteralPath $log -Raw
 $data -split '\r?\n' | Where-Object {$_ -notmatch '^(Coordinates|Positions)'}
 "日志 $log"
-if($data -notmatch '(?m)^DesktopHost = True\r?$' -or $data -notmatch '(?m)^Menu = False\r?$'){throw '请检查桌面宿主及旧菜单'}
-if($data -notmatch '(?m)^Shell = (\d+) Missing = 0\r?$'){throw '桌面项目缺失或未读取到 Shell 统计'}
+if($data -notmatch '(?m)^DesktopHost = True\r?$'){throw '未检测到 Windows 桌面宿主'}
+if($data -notmatch '(?m)^Shell = (\d+) Missing = (\d+)\r?$'){throw '未读取到 Shell 统计'}
 $shellCount=[int]$Matches[1]
-if($data -notmatch '(?m)^Tiles = (\d+) Visible = \1 OnScreen = \1\r?$'){throw '格子未全部显示在屏幕内'}
-$tiles=[int]$Matches[1]
+$missing=[int]$Matches[2]
+# Virtual desktops intentionally detach grouped items from the native view.
+# Missing compares disk entries against the view, not against the grouping.
+if($data -match '(?m)^Virtual region=0 grouped=(\d+) detached=(\d+) residual=0 loose=(\d+) missingLoose=(\d+)\r?$'){
+    $grouped=[int]$Matches[1];$held=[int]$Matches[2];$loose=[int]$Matches[3];$missingLoose=[int]$Matches[4]
+    if($loose -ne $shellCount){throw '桌面统计有变化，请等待整理完成后重试'}
+    if($Pure){
+        if($shellCount -or $held -lt $grouped -or $held -lt $missing){throw '纯净模式下的桌面项目未全部隐藏'}
+    }elseif($held -ne $grouped -or $missingLoose -ne 0 -or $missing -gt $held){
+        throw '请先恢复正常整理，等待图标稳定后重试。检查纯净模式请加 -Pure。'
+    }
+    $registered=(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\QiGeDesktop_is1' -ErrorAction SilentlyContinue).InstallLocation
+    if($registered -and (Join-Path $registered '栖格桌面.exe') -eq $exe -and
+       (Get-Item -LiteralPath $exe).VersionInfo.FileVersionRaw -ge [version]'0.6.0.0' -and $data -notmatch '(?m)^Menu = True\r?$'){
+        throw '当前安装版的桌面右键命令不完整，请检查安装路径和菜单注册'
+    }
+}elseif($Pure -or $data -match '(?m)^Virtual ' -or $missing -ne 0 -or $data -notmatch '(?m)^Menu = False\r?$'){
+    throw '原生桌面或虚拟收纳状态异常，请检查上面的诊断记录'
+}
+if($Pure){
+    if($data -notmatch '(?m)^Tiles = \d+ Visible = 0 OnScreen = 0\r?$'){throw '纯净模式仍显示格子'}
+    $tiles=0
+}else{
+    if($data -notmatch '(?m)^Tiles = (\d+) Visible = \1 OnScreen = \1\r?$'){throw '格子未全部显示在屏幕内'}
+    $tiles=[int]$Matches[1]
+}
 if((Get-Item -LiteralPath $exe).VersionInfo.FileVersionRaw -ge [version]'0.5.1.0' -and
     $data -notmatch '(?m)^NativeViews = 0 Contained = 0 Items = 0\r?$'){throw '检测到原生内容窗口，需检查格内交互回退'}
 if($data -notmatch "(?m)^ToolTiles = $tiles/$tiles\r?$"){throw '格子窗口未全部从 Alt+Tab 排除'}

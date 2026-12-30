@@ -1,7 +1,7 @@
 using System.Text.Json;
 namespace QiGe;
 
-internal sealed class Tile {
+internal sealed partial class Tile {
     public string Id {get;set;}=Guid.NewGuid().ToString("N");
     public string Title {get;set;}="新格子";
     public string Screen {get;set;}="";
@@ -24,9 +24,13 @@ internal sealed class Tile {
     public string? ColorHex {get;set;}
     public int? Opacity {get;set;}
     public int? Radius {get;set;}
+    public int? TitleSize {get;set;}
+    public int? EdgeOpacity {get;set;}
     public bool Inbox {get;set;}
     public int Sort {get;set;}
     public List<string> Paths {get;set;}=new();
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TileTabs? Tabs {get;set;}
     // Mapped folders never own references. Only remember the displayed file names.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string[]? MappedOrder {get;set;}
@@ -55,6 +59,9 @@ internal sealed class Profile {
     public int Opacity {get;set;}=90;
     public string? ColorHex {get;set;}
     public int Radius {get;set;}=12;
+    public int TitleSize {get;set;}=15;
+    public int EdgeOpacity {get;set;}=100;
+    public bool FadeOnOpen {get;set;}=true;
     public bool WindowsSorted {get;set;}
     public string DesktopSort {get;set;}="system";
     public bool DesktopSortDescending {get;set;}
@@ -68,18 +75,25 @@ internal sealed class Profile {
     public string ColorOf(Tile t)=>t.ColorHex??ColorHex??Tones[t.Tone];
     public int OpacityOf(Tile t)=>t.Opacity??Opacity;
     public int RadiusOf(Tile t)=>t.Radius??Radius;
-    public void Style(Tile? target,string? color=null,int? opacity=null,int? radius=null,bool reset=false,bool? frosted=null){
+    public int TitleSizeOf(Tile t)=>t.TitleSize??TitleSize;
+    public int EdgeOpacityOf(Tile t)=>t.EdgeOpacity??EdgeOpacity;
+    public void Style(Tile? target,string? color=null,int? opacity=null,int? radius=null,bool reset=false,bool? frosted=null,
+        int? titleSize=null,int? edgeOpacity=null){
         if(target==null){
             if(color!=null||reset)ColorHex=reset?null:color;
             if(opacity.HasValue||reset)Opacity=reset?90:opacity!.Value;
             if(frosted.HasValue||reset)Frosted=!reset&&frosted!.Value;
             if(radius.HasValue||reset)Radius=reset?12:radius!.Value;
+            if(titleSize.HasValue||reset)TitleSize=reset?15:titleSize!.Value;
+            if(edgeOpacity.HasValue||reset)EdgeOpacity=reset?100:edgeOpacity!.Value;
         }
         foreach(var t in Tiles.Where(t=>target==null||target==t)){
             if(color!=null||reset)t.ColorHex=target==null||reset?null:color;
             if(opacity.HasValue||reset)t.Opacity=target==null||reset?null:opacity;
             if(frosted.HasValue||reset)t.Frosted=target==null||reset?null:frosted;
             if(radius.HasValue||reset)t.Radius=target==null||reset?null:radius;
+            if(titleSize.HasValue||reset)t.TitleSize=target==null||reset?null:titleSize;
+            if(edgeOpacity.HasValue||reset)t.EdgeOpacity=target==null||reset?null:edgeOpacity;
         }
     }
     public static Profile New() => new() {Tiles=new(){
@@ -94,9 +108,9 @@ internal sealed class Profile {
     }
     public bool Assign(Tile target,string path) {
         if(target.Mapped||!Tiles.Contains(target))return false;
-        foreach(var g in Tiles)g.Paths.RemoveAll(p=>Eq(p,path));
+        Forget(path);
         Excluded.RemoveAll(p=>Eq(p,path));
-        target.Paths.Add(path);return true;
+        target.AppendPath(path,target.ActiveTab);return true;
     }
     // A shell shortcut rewrite may rename the old file to <name>.lnk~RFxxxxxx.TMP
     // and then delete that backup. The reference belongs to the stable name.
@@ -132,11 +146,11 @@ internal sealed class Profile {
     }
     public bool Forget(string path){
         bool changed=false;
-        foreach(var g in Tiles)changed|=g.Paths.RemoveAll(p=>Eq(p,path))>0;
+        foreach(var g in Tiles)changed|=g.Unlink(path);
         return changed;
     }
     public void RemoveRef(Tile tile,string path) {
-        tile.Paths.RemoveAll(p=>Eq(p,path));
+        tile.Unlink(path);
         if(!Excluded.Contains(path,StringComparer.OrdinalIgnoreCase))Excluded.Add(path);
     }
     public int Classify(IEnumerable<string> paths,bool reset=false,bool force=false){
@@ -151,7 +165,8 @@ internal sealed class Profile {
                 t=Tiles.FirstOrDefault(g=>!g.Mapped&&g.Inbox)??Tiles.FirstOrDefault(g=>!g.Mapped&&g.Title=="待整理")??NewGroup("待整理");
                 t.Inbox=true;
             }
-            t.Paths.Add(p);count++;
+            // Automatic rules have a stable destination even while browsing another tab.
+            t.AppendPath(p,0);count++;
         }
         if(reset||force)Excluded.Clear();
         return count;
@@ -165,15 +180,18 @@ internal sealed class Profile {
         static string? Hex(string? value)=>value is {Length:7}&&value[0]=='#'&&value.Skip(1).All(Uri.IsHexDigit)?value.ToUpperInvariant():null;
         IconSize=Platform.Clamp(IconSize,16,256);Opacity=Platform.Clamp(Opacity,0,100);
         ColorHex=Hex(ColorHex);Radius=Platform.Clamp(Radius,0,32);
+        TitleSize=Platform.Clamp(TitleSize,12,20);EdgeOpacity=Platform.Clamp(EdgeOpacity,0,100);
         if(HotKey==null||HotKey.Length!=1||HotKey[0] is <'A' or >'Z')HotKey="G";
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var t in Tiles){
             t.Id=t.Id.ToLowerInvariant();t.ColorHex=Hex(t.ColorHex);
             if(t.Opacity is int opacity)t.Opacity=Platform.Clamp(opacity,0,100);
             if(t.Radius is int r)t.Radius=Platform.Clamp(r,0,32);
+            if(t.TitleSize is int size)t.TitleSize=Platform.Clamp(size,12,20);
+            if(t.EdgeOpacity is int edge)t.EdgeOpacity=Platform.Clamp(edge,0,100);
             t.Width=Platform.Clamp(t.Width,206,3000); t.Height=Platform.Clamp(t.Height,130,2200);
             t.Tone=Platform.Clamp(t.Tone,0,3);t.Sort=Platform.Clamp(t.Sort,0,3);
-            t.Paths=t.Mapped?new():t.Paths.Where(p=>!string.IsNullOrWhiteSpace(p)&&seen.Add(p)).ToList();
+            t.NormalizePaths(seen);
             t.MappedOrder=t.Mapped?t.MappedOrder?.Where(s=>!string.IsNullOrWhiteSpace(s))
                 .Distinct(StringComparer.OrdinalIgnoreCase).Take(500).ToArray():null;
         }
@@ -308,19 +326,27 @@ internal static class Files {
     static int variants;
     static readonly Dictionary<(nint List,int Index,int Pixels),Picture> Pictures=new();
     static readonly SemaphoreSlim Slots=new(3);
+    internal static void ReleaseIcon(Image image){
+        // A queued shell result must not repopulate an off-screen image.
+        image.Tag=null;
+        image.Source=null;
+    }
     internal static void FillIcon(Image image,string path,UIElement fallback)=>FillIcon(image,path,fallback,48);
     internal static void FillIcon(Image image,string path,UIElement? fallback,int pixels,bool linkOverlay=false){
         var task=IconAsync(path,pixels,linkOverlay);
-        image.Tag=task;
+        image.Tag=null;
         if(task.Status!=TaskStatus.RanToCompletion){
             // A slow shell extension must not pin an entire discarded tile through its visual tree.
+            image.Tag=task;
             FillLater(task,new(image),fallback==null?null:new WeakReference<UIElement>(fallback));return;
         }
         if(task.Result is {} bitmap){image.Source=bitmap;if(fallback!=null)fallback.Visibility=Visibility.Hidden;}
     }
     static async void FillLater(Task<ImageSource?> task,WeakReference<Image> target,WeakReference<UIElement>? placeholder){
         var bitmap=await task;
-        if(bitmap!=null&&target.TryGetTarget(out var image)&&ReferenceEquals(image.Tag,task)){
+        if(target.TryGetTarget(out var image)&&ReferenceEquals(image.Tag,task)){
+            image.Tag=null;
+            if(bitmap==null)return;
             image.Source=bitmap;
             if(placeholder!=null&&placeholder.TryGetTarget(out var fallback))fallback.Visibility=Visibility.Hidden;
         }
@@ -382,11 +408,13 @@ internal static class Files {
         }
     }
     static async Task<ImageSource?> LoadIcon(string path,IconEntry entry){
-        await Slots.WaitAsync();
+        // Only FillLater needs the UI dispatcher. Releasing a work slot must
+        // never wait for a busy resize or drag operation on the desktop.
+        await Slots.WaitAsync().ConfigureAwait(false);
         try{
             lock(Pictures)if(entry.Invalid)return null;
-            if(!Shortcut(path))return await Task.Run(()=>ReadIcon(path,entry));
-            return await ShellWorkers.Read(path,entry);
+            if(!Shortcut(path))return await Task.Run(()=>ReadIcon(path,entry)).ConfigureAwait(false);
+            return await ShellWorkers.Read(path,entry).ConfigureAwait(false);
         }
         catch(Exception){return null;}
         finally{lock(Pictures)entry.Pending=null;Slots.Release();}

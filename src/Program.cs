@@ -30,7 +30,32 @@ internal sealed class Program {
 #if QIGE_INSTALLED
         if(args.Length==1&&args[0]=="--uninstall-restore")return UninstallCommand.Run(false);
         if(args.Length==1&&args[0]=="--uninstall-check")return UninstallCommand.Run(true);
+        // A desktop verb usually just signals the owner. Do this before the
+        // CLR resolves the WPF types and JITs the first-instance code.
+        if(args.Length<=1){
+            var signal=CommandSignal(args.Length==0?"--settings":args[0]);
+            if(signal!=null){
+                if(UninstallCommand.InProgress())return 3;
+                if(EventWaitHandle.TryOpenExisting(signal,out var target)){
+                    using(target)if(target.Set())return 0;
+                }
+            }
+        }
 #endif
+        return Run(args);
+    }
+    const string Session=@"Local\QiGe.Desktop.";
+    internal static string? CommandSignal(string verb)=>verb switch{
+        "--clean"=>Session+"Clean","--toggle-organize"=>Session+"ToggleOrganize",
+        "--settings"=>Session+"OpenSettings","--quit"=>Session+"Quit",_=>null
+    };
+    static EventWaitHandle ListenFor(string verb)=>new(false,EventResetMode.AutoReset,CommandSignal(verb)!);
+    static Application NewApp(){
+        RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
+        return new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int Run(string[] args){
         try{
 #if QIGE_VIRTUAL && !QIGE_INSTALLED
             Store.Dir=VirtualProfile.PreviewDir;
@@ -46,27 +71,29 @@ internal sealed class Program {
                 if(args.Contains("--icons"))File.AppendAllText(args.Last(),InspectIcons(icons));
                 return 0;
             }
-            // Small, mostly static transparent windows don't require a per-process GPU scene.
-            RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
-            var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
 #if QIGE_CHECKS
-            if(args.Contains("--check-backdrop"))return BackdropChecks.Start(app,args.Last());
-            if(args.Contains("--verify"))return Checks.Start(app,args.Last());
+            if(args.Contains("--check-backdrop"))return BackdropChecks.Start(NewApp(),args.Last());
+            if(args.Contains("--verify"))return Checks.Start(NewApp(),args.Last());
 #endif
-            app.DispatcherUnhandledException+=(_,e)=>{Store.Log(e.Exception);e.Handled=true;Warn("遇到异常，已保存诊断信息，将退出并恢复桌面。\n"+e.Exception.Message);app.Shutdown(2);};
             using var mutex=new Mutex(true,@"Local\QiGe.Desktop.V1",out var first);
 #if QIGE_INSTALLED
             if(UninstallCommand.InProgress())return 3;
 #endif
 #if QIGE_VIRTUAL && !QIGE_INSTALLED
-            using var preview=new Mutex(false,@"Local\QiGe.Desktop.Virtual0517",out var previewFirst);
+            using var preview=new Mutex(false,@"Local\QiGe.Desktop.Virtual060",out var previewFirst);
             if(!first&&previewFirst){
                 if(!args.Contains("--quit"))Warn("请先正常退出正式版栖格桌面，待桌面原件归还后再启动虚拟收纳测试版。");
                 return 3;
             }
 #endif
-            using var wake=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\QiGe.Desktop.OpenSettings");
-            using var exit=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\QiGe.Desktop.Quit");
+            using var wake=ListenFor("--settings");
+            using var exit=ListenFor("--quit");
+#if QIGE_VIRTUAL
+            using var organize=ListenFor("--toggle-organize");
+            using var clean=ListenFor("--clean");
+            if(!first&&args.Contains("--toggle-organize")){organize.Set();return 0;}
+            if(!first&&args.Contains("--clean")){clean.Set();return 0;}
+#endif
             if(!first&&Mutex.TryOpenExisting(@"Local\QiGe.Desktop.Preview050",out var previewInstance)){
                 previewInstance.Dispose();
                 if(!args.Contains("--startup")){
@@ -81,10 +108,13 @@ internal sealed class Program {
                 return 0;
             }
             if(!first){if(!args.Contains("--startup"))wake.Set();return 0;}
+            Task<Profile>? loading=null;
 #if QIGE_VIRTUAL
             if(args.Contains("--restore"))return 0;
 #if QIGE_INSTALLED
-            Store.Migrate();
+            // Only the winning instance may read, migrate or repair the
+            // profile. Overlap that work with creating WPF on the STA.
+            loading=Task.Run(()=>{Store.Migrate();return Store.Load();});
 #else
             VirtualProfile.Initialize();
 #endif
@@ -102,8 +132,18 @@ internal sealed class Program {
             }
             Store.Migrate();
 #endif
-            using var manager=new Manager(wake,exit:exit);
-            app.Startup+=(_,_)=>manager.Start(args.Contains("--settings"));
+            var app=NewApp();
+            app.DispatcherUnhandledException+=(_,e)=>{Store.Log(e.Exception);e.Handled=true;Warn("遇到异常，已保存诊断信息，将退出并恢复桌面。\n"+e.Exception.Message);app.Shutdown(2);};
+            using var manager=new Manager(wake,exit:exit,loading:loading);
+            app.Startup+=(_,_)=>{
+#if QIGE_VIRTUAL
+                manager.Start(args.Contains("--settings"),args.Contains("--clean"));
+                manager.Listen(organize,manager.ToggleOrganizing);
+                manager.Listen(clean,manager.ToggleClean);
+#else
+                manager.Start(args.Contains("--settings"));
+#endif
+            };
             app.SessionEnding+=(_,_)=>manager.SaveLayout();
             app.Exit+=(_,e)=>manager.OnApplicationExit(e.ApplicationExitCode);
             return app.Run();
@@ -157,7 +197,7 @@ internal sealed partial class Manager: IDisposable {
     internal bool HotkeyOK{get;private set;}
     internal bool Conflict{get;private set;}
     internal readonly bool Preview;
-    internal string Status=>"桌面整理"+(Conflict?"已暂停，检测到腾讯桌面整理":Paused?"已暂停":Hidden?"已临时隐藏格子":"运行中，保留原生图标");
+    internal string Status=>Clean?"纯净壁纸模式":"桌面整理"+(Conflict?"已暂停，检测到腾讯桌面整理":Paused?"已暂停":Hidden?"已临时隐藏格子":"运行中，保留原生图标");
     readonly IconLease lease=new();
     internal readonly TaskbarController Taskbar;
     internal readonly AudioController Audio;
@@ -170,10 +210,10 @@ internal sealed partial class Manager: IDisposable {
     bool dirty,quitting;
     nint host;
     int pollCount;
-    internal Manager(EventWaitHandle? start,bool preview=false,EventWaitHandle? exit=null){
+    internal Manager(EventWaitHandle? start,bool preview=false,EventWaitHandle? exit=null,Task<Profile>? loading=null){
         Preview=preview;wake=start;this.exit=exit;
         Taskbar=new TaskbarController(preview,lease,()=>Settings?.RefreshTaskbarStatus());
-        Config=preview?Profile.New():Store.Load();
+        Config=preview?Profile.New():loading?.GetAwaiter().GetResult()??Store.Load();
 #if QIGE_INSTALLED
         if(!preview&&File.Exists(VirtualProfile.SourceJournal))
             DesktopStorage.Current.MapReturnedReferences(Config,VirtualProfile.SourceJournal);
@@ -183,11 +223,11 @@ internal sealed partial class Manager: IDisposable {
         save=Timer(260,()=>Flush());
         refresh=Timer(550,SyncFolder);
     }
-    internal void Start(bool openSettings){
+    internal void Start(bool openSettings,bool pureWallpaper=false){
         if(!Preview&&!IconLease.Recover()){Paused=true;Warn("上次桌面未恢复，请先在系统桌面上检查“显示桌面图标”。");}
         Conflict=Native.Tencent;Paused|=Conflict;
-        if(!Preview){
 #if !QIGE_VIRTUAL
+        if(!Preview){
             var session=DesktopSession.Current;
             RecoveredOnLaunch=session.Interrupted();
             session.Claim(lease.OwnerKey);
@@ -196,13 +236,20 @@ internal sealed partial class Manager: IDisposable {
             else CollectReturnedItems();
             if(Config.RepairShortcutReferences())Changed();
             try{if(TileFiles.AdoptLegacy(Config))Changed();}catch(Exception ex){Store.Log(ex);Warn("旧版存储未能完整读取，原件仍保留在 "+TileFiles.LegacyRoot);}
-#endif
             DesktopLayout=DesktopView.ReadMetrics();
         }
+#endif
         var param=new HwndSourceParameters("QiGe 控制"){ParentWindow=new IntPtr(-3),Width=0,Height=0,WindowStyle=0};
         channel=new HwndSource(param);
 #if QIGE_VIRTUAL
-        if(!Preview)virtualIcons.Start(channel.Handle);
+        if(pureWallpaper&&!Paused)Hidden=Clean=true;
+        if(!Preview){
+            virtualIcons.Start(channel.Handle);
+            // Let Explorer update the existing view while the client builds
+            // its tiles. The conflict and recovery checks have already run.
+            UpdateVirtualView();
+            DesktopLayout=DesktopView.ReadMetrics();
+        }
 #endif
         channel.AddHook((nint h,int msg,nint w,nint l,ref bool handled)=>{
             if(msg==0x312&&Audio.Recording is {} record){
@@ -221,8 +268,15 @@ internal sealed partial class Manager: IDisposable {
         RegisterKey();
         Audio.Start(channel.Handle);
         if(!Preview)Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=DisplayChange;
-        Rebuild();poll.Start();Taskbar.Start();
-        if(openSettings||Paused||Config.Tiles.Count==0)ShowSettings();
+        InitializeScreenLayouts();
+        Rebuild(initial:true);poll.Start();
+        if(!Preview){
+            if(wake!=null)Listen(wake,()=>ShowSettings());
+            if(exit!=null)Listen(exit,()=>Quit(false));
+        }
+        if(openSettings||Paused||Config.Tiles.Count==0&&!Clean)ShowSettings();
+        if(!Preview)Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,
+            new Action(()=>{if(!quitting)Taskbar.Start();}));
     }
     internal void RegisterKey(){
         if(channel==null||Preview)return;
@@ -231,6 +285,8 @@ internal sealed partial class Manager: IDisposable {
         HotkeyOK=Native.RegisterHotKey(channel.Handle,87,0x4003,Config.HotKey[0]);
     }
     void DisplayChange(object? sender,EventArgs e)=>Application.Current.Dispatcher.InvokeAsync(()=>{
+        if(quitting)return;
+        ScreenLayoutChanged();
         Taskbar.RefreshLater();
         DesktopLayout=DesktopView.ReadMetrics();
         SyncWorkAreas();
@@ -238,8 +294,12 @@ internal sealed partial class Manager: IDisposable {
         QueueSync();
     });
     internal void ShowSettings(int page=0,Tile? tile=null){
-        if(Settings==null||!Settings.IsLoaded){Settings=new Settings(this);Settings.Closed+=(_,_)=>Settings=null;Settings.Show();}
-        Settings.Go(page,tile);Settings.WindowState=WindowState.Normal;Settings.Activate();
+        if(Settings==null||!Settings.IsLoaded){
+            Settings=new Settings(this,page,tile);
+            Settings.Closed+=(_,_)=>Settings=null;
+            Settings.Show();
+        }else Settings.Go(page,tile);
+        Settings.WindowState=WindowState.Normal;Settings.Activate();
         Native.SetForegroundWindow(Native.Handle(Settings));
     }
     internal void Changed(){
@@ -252,7 +312,7 @@ internal sealed partial class Manager: IDisposable {
     }
     internal void SaveLayout(){
         if(Preview||quitting)return;
-        foreach(var win in Windows)if(win.CaptureLayout())dirty=true;
+        if(CanCaptureScreenLayout)foreach(var win in Windows)if(win.CaptureLayout())dirty=true;
         Flush();
     }
     internal void Restyle(){
@@ -261,15 +321,15 @@ internal sealed partial class Manager: IDisposable {
     }
     void Flush(){
         save.Stop();if(!dirty)return;
-        try{Store.Save(Config);dirty=false;}
+        try{Store.Save(Config);dirty=false;RecordScreenLayout();}
         catch(Exception e)when(e is IOException or UnauthorizedAccessException){
             Store.Log(e);if(!quitting){save.Interval=TimeSpan.FromSeconds(1);save.Start();}
         }
     }
-    internal void Rebuild(){
+    internal void Rebuild(bool initial=false){
         foreach(var w in Windows)w.Close();Windows.Clear();StopWatch();
 #if QIGE_VIRTUAL
-        if(!Preview)virtualIcons.Update(Config,!Paused&&!Hidden&&!quitting);
+        if(!initial&&!Preview)UpdateVirtualView();
 #endif
         if(Paused||Preview)return;
         host=Native.DesktopHost();
@@ -300,7 +360,12 @@ internal sealed partial class Manager: IDisposable {
                     });
                 }
                 w.Changed+=Notify;w.Created+=Notify;w.Deleted+=Notify;w.Renamed+=Notify;
-                w.Error+=(_,_)=>Application.Current?.Dispatcher.InvokeAsync(()=>QueueSync());
+                w.Error+=(_,_)=>Application.Current?.Dispatcher.InvokeAsync(()=>{
+                    if(quitting||Paused||!watchers.Remove(w))return;
+                    w.Dispose();
+                    Watch();
+                    RefreshDesktopContents();
+                });
                 w.EnableRaisingEvents=true;watchers.Add(w);
             }catch(IOException){}catch(ArgumentException){}catch(UnauthorizedAccessException){}
         }
@@ -381,7 +446,7 @@ internal sealed partial class Manager: IDisposable {
         foreach(var w in Windows)if(folderChanges.Contains(w.Tile))w.Refresh();
         folderChanges.Clear();
 #if QIGE_VIRTUAL
-        if(full&&!Preview)virtualIcons.Update(Config,!Paused&&!Hidden&&!quitting);
+        if(full&&!Preview)UpdateVirtualView();
 #endif
         if(full)Settings?.RefreshCounts();
     }
@@ -408,8 +473,7 @@ internal sealed partial class Manager: IDisposable {
         if(!Preview)virtualIcons.Poll();
 #endif
         if(Deleting)return;
-        if(exit?.WaitOne(0)==true){Quit(false);return;}
-        if(wake?.WaitOne(0)==true)ShowSettings();
+        if(quitRequested){Quit(false);return;}
         if(++pollCount%4==0){
             Taskbar.Check();
             if(!Paused&&!Hidden&&!draggingItem&&!ShellMenu.Showing&&Config.FollowDesktopSize){
@@ -420,6 +484,7 @@ internal sealed partial class Manager: IDisposable {
             }
             if(pollCount==4&&!Preview&&!Paused&&!Hidden&&!ShellMenu.Showing)_=ShellMenu.WarmAsync();
             bool conflict=Native.Tencent;
+            if(conflict&&Clean)LeaveClean();
             if(conflict&&!Paused){
                 if(DesktopBusy)return;
                 Pause();
@@ -430,7 +495,7 @@ internal sealed partial class Manager: IDisposable {
         var next=Native.DesktopHost();
         if(next!=host){
             host=next;
-            if(host!=0)QueueSync();
+            if(host!=0)RefreshDesktopContents();
             if(host==0)foreach(var w in Windows)w.Hide();
         }
         SyncWorkAreas();
@@ -438,10 +503,11 @@ internal sealed partial class Manager: IDisposable {
     }
     internal void Toggle(){
         if(Deleting)return;
+        if(Clean){LeaveClean();return;}
         if(Paused){ShowSettings();return;}
         Hidden=!Hidden;
 #if QIGE_VIRTUAL
-        if(!Preview)virtualIcons.Update(Config,!Hidden&&!Paused);
+        if(!Preview)UpdateVirtualView();
 #endif
         if(Hidden)foreach(var w in Windows)w.Hide();else Layer();
         Settings?.Reload();
@@ -450,6 +516,7 @@ internal sealed partial class Manager: IDisposable {
     internal void Pause(){
         if(quitting)return;
         if(DesktopBusy){Warn("请先结束拖动、编辑或菜单操作，再切换整理状态。");return;}
+        if(Clean)LeaveClean();
         Conflict=Native.Tencent;
         if(Paused&&Conflict){Warn("请先从腾讯桌面整理的托盘菜单退出，再点击恢复。");return;}
         if(!Paused){
@@ -606,9 +673,7 @@ internal sealed partial class Manager: IDisposable {
             if(tile.Sort==0&&slot is {} target){
                 int at=target.Index(tile.Paths);
                 if(at>=0&&at<tail){
-                    var incoming=tile.Paths.GetRange(tail,added);
-                    tile.Paths.RemoveRange(tail,added);
-                    tile.Paths.InsertRange(at,incoming);
+                    tile.InsertTail(tail,added,at);
                 }
             }
             ReferencesChanged(counts.Where(pair=>pair.tile==tile||pair.tile.Paths.Count!=pair.count).Select(pair=>pair.tile));
@@ -621,7 +686,7 @@ internal sealed partial class Manager: IDisposable {
         Changed();
         if(Preview)return;
 #if QIGE_VIRTUAL
-        virtualIcons.Update(Config,!Paused&&!Hidden&&!quitting);
+        UpdateVirtualView();
 #endif
         referenceChanges.UnionWith(affected);
         if(updatePending)return;
@@ -686,6 +751,8 @@ internal sealed partial class Manager: IDisposable {
     }
     void Quit(bool interactive){
         if(quitting)return;
+        if(Deleting||draggingItem||ShellMenu.Showing){quitRequested=true;return;}
+        quitRequested=false;
         // Commit the current profile even when the last change was an
         // in-memory upgrade and no timer is pending.
         if(!Preview)dirty=true;
@@ -704,6 +771,7 @@ internal sealed partial class Manager: IDisposable {
         Application.Current.Shutdown();
     }
     public void Dispose(){
+        foreach(var subscription in commands)subscription.Unregister(null);
 #if QIGE_VIRTUAL
         virtualIcons.Dispose();
 #endif

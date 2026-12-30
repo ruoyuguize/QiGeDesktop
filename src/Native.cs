@@ -201,7 +201,9 @@ internal static class Native {
     internal static string MenuCmd=>"\""+Exe+"\" --settings";
     internal static string QuitCmd=>"\""+Exe+"\" --quit";
     internal static bool IsStartup=>Has(RunKey,StartupName,StartupCmd);
-    internal static bool HasMenu=>Has(MenuRoot+@"\command","",MenuCmd)&&Has(QuitRoot+@"\command","",QuitCmd);
+    const string DesktopMenu=@"Software\Classes\DesktopBackground\shell\QiGe.Desktop";
+    internal static bool HasMenu=>Has(DesktopMenu+@"\command","","\""+Exe+"\" --toggle-organize")&&
+        Has(DesktopMenu+@".Wallpaper\command","","\""+Exe+"\" --clean");
     static bool Has(string key,string name,string val){
         using var k=Registry.CurrentUser.OpenSubKey(key);
         return string.Equals(k?.GetValue(name) as string,val,StringComparison.OrdinalIgnoreCase);

@@ -19,6 +19,7 @@ taskbar-running.txt*
 verification.txt
 **/node_modules/
 layout.json*
+screen-layouts.json*
 before-sort.json*
 desktop-return.json*
 desktop-owner.txt*

@@ -1,17 +1,31 @@
 # 栖格桌面 · QiGe Desktop
 
-**Windows 11 x64 · 0.5.19**　栖格桌面是一个自用的桌面整理工具。可折叠的格子管理常用文件和快捷方式，格子外保留 Windows 原生桌面的点击、框选、粘贴和排序。支持 Wallpaper Engine 交互壁纸。
+**0.6.1 · Windows 11 x64**　把常用文件和快捷方式放进可折叠的格子，按标签页切换。格子外仍是 Windows 原生桌面，可以框选、排序和操作交互式壁纸。
 
-**[下载安装包](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.5.19/QiGeDesktop-0.5.19-Setup-x64.exe)**　·　[便携版](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.5.19/QiGeDesktop-0.5.19-win-x64.zip)　·　[完整源码及校验文件](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.5.19)　·　[使用说明](docs/USAGE-0519.md)　·　[版本记录](CHANGELOG.md)
+**[下载安装程序](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.1/QiGeDesktop-0.6.1-Setup-x64.exe)**　·　[便携版](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.1/QiGeDesktop-0.6.1-win-x64.zip)　·　[完整源码](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.1/QiGeDesktop-0.6.1-source.zip)　·　[发布页与校验值](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.6.1)
+
+[使用说明](docs/USAGE-060.md)　·　[Wallpaper Engine 实测步骤](docs/WALLPAPER-061.md)　·　[开发与构建](docs/DEVELOPMENT-061.md)　·　[验证记录](docs/VERIFY-060.md)　·　[版本记录](CHANGELOG.md)
+
+## 从 0.5.19 升级后
+
+| 想做什么 | 从哪里开始 |
+|---|---|
+| 快速开启或退出整理 | 安装后右键桌面空白处 → 显示更多选项 → 栖格桌面 · 开启或退出整理。完全退出后还可以用它重新启动 |
+| 只看壁纸 | 同一菜单选“栖格桌面 · 纯净壁纸模式”。暂时隐藏所有格子和桌面图标，保留任务栏，再选一次恢复 |
+| 将同一格分成几页 | 右键普通格子 → 标签页 → 新建标签页。把项目拖到页签上即可换页，排序独立保存 |
+| 在不同屏幕组合之间切换 | “格子与图标”默认开启多屏布局记忆，保存最近 12 套格子位置和大小 |
+| 调整视觉效果 | “格子外观”可单独调整标题字号与边框强度。“壁纸交互”可关闭展开淡入 |
+
+0.6.1 优化了右键切换和设置中心加载。格子按可视范围加载图标，长时间收起后释放闲置资源。[查看测试方法和结果](docs/VERIFY-060.md)
 
 ## 开始使用
 
-1. 安装版可选择安装目录和桌面快捷方式，安装后从开始菜单搜索「栖格桌面」。便携版请完整解压到独立目录，再运行 `栖格桌面.exe`。两者均使用系统的 .NET Framework 4.8 或更高版本。发布文件未签名，请对照 [SHA256SUMS.txt](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.5.19/SHA256SUMS.txt) 校验。
+1. 安装版可选择安装目录和桌面快捷方式，安装后从开始菜单搜索「栖格桌面」。便携版请完整解压到独立目录，再运行 `栖格桌面.exe`。两者均使用系统的 .NET Framework 4.8 或更高版本。发布文件未签名，请对照 [SHA256SUMS.txt](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.1/SHA256SUMS.txt) 校验。
 2. 正常退出其他桌面整理工具。检测到腾讯桌面整理时栖格会暂停，退出腾讯桌面整理后可在「桌面概览」中恢复整理。
 3. 拖动桌面图标到格子中试用。**新加入的项目保留原路径**，整理时暂时从 Windows 桌面视图移除。拖回桌面即可解除分组。格内改名和删除会影响原件。
 4. 右键格子标题或空白处进入设置中心或退出。按 `Ctrl + Alt + G` 临时隐藏或显示格子。开机自启可在「启动设置」中管理。
 
-**从旧版升级时**，请先导出布局并备份重要文件。安装版和便携版共用当前账户的 `%USERPROFILE%\.QiGeDesktop`。0.5.16 和 0.5.17 独立测试版另有配置目录，切换前请在原版导出布局。请保留旧版收纳目录，详见[备份和迁移](#备份和迁移)。
+**从旧版升级时**，请先导出布局并备份重要文件。安装版与发布页的便携版共用当前账户的 `%USERPROFILE%\.QiGeDesktop`。0.5.16 和 0.5.17 独立测试版另有配置目录，切换前请在原版导出布局。请保留旧版收纳目录，详见[备份和迁移](#备份和迁移)。
 
 ## 音频切换
 
@@ -76,7 +90,9 @@
 
 格子使用独立小窗口，格外保留系统桌面。格子展开时，标题栏和内容区域接收鼠标操作。如果常用热点被挡住，可以挪开格子，或打开“鼠标移出后自动收起”。拖动壁纸经过已收起的标题栏时，格子不会自动展开。
 
-**真实互动壁纸仍需在目标电脑验证。** 离线网页计数、窗口命中和白线穿透检查各有覆盖范围。请用实际壁纸对比栖格退出、格子可见、文件入格和开启任务栏美化时的同一热点，再测跨格拖动。[查看测试说明](docs/TESTING.md) · [壁纸交互排查](docs/HOME-TEST.md)
+**0.6.1 的真实 Wallpaper Engine 交互待实机验证。** 请先用同一张壁纸的同一热点对比退出、正常整理、格子收起和纯净模式。需要定位丢失的鼠标事件时，可在 Wallpaper Engine 中导入计数页。浏览器测试和窗口命中采样各自只覆盖一部分行为。
+
+[下载壁纸计数页](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.1/QiGeDesktop-0.6.1-wallpaper-test.zip) · [实测步骤和记录表](docs/WALLPAPER-061.md)
 
 ## 常用操作
 
@@ -95,13 +111,13 @@
 
 ## 备份和迁移
 
-布局保存在 `%USERPROFILE%\.QiGeDesktop\layout.json`。音频和任务栏偏好分别在同一目录的 `audio.json` 和 `taskbar.json`。布局导出只记录路径和分组，需另行备份个人桌面、旧收纳目录和其他目录中的原件。换电脑后请重新选择音频设备。详见[换电脑接手](docs/HANDOFF.md)。
+布局保存在 `%USERPROFILE%\.QiGeDesktop\layout.json`。音频和任务栏偏好分别在同一目录的 `audio.json` 和 `taskbar.json`。布局导出只记录路径和分组，需另行备份个人桌面、旧收纳目录和其他目录中的原件。换电脑后请重新选择音频设备。多屏记录单独存放在 screen-layouts.json，换机后建议重新记忆。[查看备份和恢复](docs/USAGE-060.md#备份恢复与排查)。
 
 ## 卸载
 
 在 Windows「设置 → 应用 → 已安装的应用」中卸载栖格桌面。卸载程序先恢复桌面视图，将布局中仍在旧收纳目录的原件放回桌面，再按你的选择处理配置。公共桌面不可写时尝试归还到个人桌面。同名文件保留两份。归还受阻时会停止卸载并保留程序和设置。
 
-默认保留布局并更新归还后的路径。勾选「同时删除本机布局和设置」会清理配置、自动备份、日志、已失效的任务栏位置记录和已归还完毕的空收纳目录。单独导出的布局和个人文件保留。[查看卸载说明](docs/USAGE-0519.md#卸载)
+默认保留布局并更新归还后的路径。勾选「同时删除本机布局和设置」会清理配置、自动备份、日志、已失效的任务栏位置记录和已归还完毕的空收纳目录。单独导出的布局和个人文件保留。[查看卸载说明](docs/USAGE-060.md#卸载)
 
 ## 从源码构建
 
@@ -113,6 +129,6 @@
 .\installer\compile.ps1 -VirtualInstalled
 ```
 
-第一步准备共用运行文件，第二步生成 0.5.19 安装版和便携版共用的 `.build\virtual-installed\栖格桌面`，最后一步生成 `dist` 下的安装程序。运行 `.\tests\installer.ps1 -VirtualInstalled` 可在隔离目录检查安装和卸载。详见[构建与实机交接](docs/HANDOFF.md)。
+第一步准备共用运行文件，第二步生成 0.6.1 安装版和便携版共用的 `.build\virtual-installed\栖格桌面`，最后一步生成安装程序。若只需修改 C# 代码，可复用同版便携包里的原生组件，详见[开发与构建](docs/DEVELOPMENT-061.md)。
 
-[开发说明](docs/DEVELOPMENT.md) · [构建与实机交接](docs/HANDOFF.md) · [测试说明](docs/TESTING.md) · [Wallpaper Engine 实机记录](docs/HOME-TEST.md) · [上游来源与许可](docs/TTB-052.md)
+[开发说明](docs/DEVELOPMENT-061.md) · [回归验证](docs/VERIFY-060.md) · [Wallpaper Engine 实机记录](docs/WALLPAPER-061.md) · [上游来源与许可](docs/TTB-052.md)

@@ -2,10 +2,10 @@ namespace QiGe;
 
 internal sealed partial class Settings : Window {
 #if QIGE_INSTALLED
-    const string VersionLabel="0.5.19";
+    const string VersionLabel="0.6.1";
     const string SettingsTitle="栖格桌面  /  设置中心";
 #elif QIGE_VIRTUAL
-    const string VersionLabel="0.5.19 测试版";
+    const string VersionLabel="0.6.1 测试版";
     const string SettingsTitle="栖格桌面 "+VersionLabel+"  /  设置中心";
 #else
     const string VersionLabel="0.5.15";
@@ -18,20 +18,29 @@ internal sealed partial class Settings : Window {
     readonly TextBlock status=Txt("",12,Accent,true);
     readonly TextBlock heading=Txt("",24,Ink,true);
     internal const int StylePage=6,TaskbarPage=7,AudioPage=8;
-    readonly string[] names={"桌面概览","格子与图标","壁纸交互","启动设置","查找文件","备份与恢复","格子外观","任务栏美化","音频切换"};
-    readonly string[] icons={"\uE80F","\uECA5","\uE91B","\uE713","\uE721","\uE777","\uE790","\uE7F4","\uE767"};
+    static readonly string[] names={"桌面概览","格子与图标","壁纸交互","启动设置","查找文件","备份与恢复","格子外观","任务栏美化","音频切换"};
+    static readonly string[] icons={"\uE80F","\uECA5","\uE91B","\uE713","\uE721","\uE777","\uE790","\uE7F4","\uE767"};
+    readonly (Button Item,TextBlock Symbol,TextBlock Label)[] navigation=new (Button,TextBlock,TextBlock)[names.Length];
+    static ImageSource? brandIcon;
+    static ImageSource BrandIcon(ImageSource appIcon){
+        // Base already opened the multi-resolution application icon for this window.
+        var source=appIcon is BitmapFrame {Decoder:{} decoder}
+            ?decoder.Frames.OrderByDescending(f=>f.PixelWidth).First():appIcon;
+        if(!source.IsFrozen)source.Freeze();
+        return source;
+    }
     Tile? styling;
-    int page;
+    int page=-1;
     bool shortWindow;
     Action? updatePreview;
     CancellationTokenSource? search;
-    public Settings(Manager manager){
+    public Settings(Manager manager,int initialPage=0,Tile? initialTile=null){
         m=manager;
         var area=SystemParameters.WorkArea;
         MinWidth=720;MinHeight=480;
         Base(this,SettingsTitle,Math.Min(968,area.Width),Math.Min(704,area.Height));
         var root=new DockPanel();Glass.Apply(this,root);
-        var logo=new Image {Source=BitmapDecoder.Create(new Uri("pack://application:,,,/qige.ico"),BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames.OrderByDescending(f=>f.PixelWidth).First(),Width=40,Height=40};
+        var logo=new Image {Source=brandIcon??=BrandIcon(Icon),Width=40,Height=40};
         RenderOptions.SetBitmapScalingMode(logo,BitmapScalingMode.HighQuality);
         var side=new DockPanel{LastChildFill=true,Width=194,Margin=new Thickness(0)};
         var brand=Row(logo,Stack(Txt("栖格桌面",18,Ink,true),Txt(VersionLabel,11.5,Muted)).Gap(left:12)).Gap(24,22,22);
@@ -67,7 +76,29 @@ internal sealed partial class Settings : Window {
         DpiChanged+=(_,_)=>Dispatcher.BeginInvoke(()=>updatePreview?.Invoke());
         Activated+=(_,_)=>{if(page==AudioPage)m.Audio.Refresh();};
         Closed+=(_,_)=>search?.Cancel();
-        Go(0);
+        BuildNavigation();
+        Go(initialPage,initialTile);
+    }
+    void BuildNavigation(){
+        foreach(int id in new[]{0,1,StylePage,TaskbarPage,AudioPage,2,3,4,5}){
+            var item=Btn("",()=>Go(id));
+            System.Windows.Automation.AutomationProperties.SetName(item,names[id]);
+            item.BorderThickness=new(0);item.Background=B("Transparent");
+            var symbol=Glyph(icons[id],16,Muted);
+            var label=Txt(names[id],14).Gap(left:13);
+            item.Content=Row(symbol,label);
+            item.HorizontalContentAlignment=HorizontalAlignment.Left;item.ToolTip=names[id];
+            navigation[id]=(item,symbol,label);
+            nav.Children.Add(item);
+        }
+        LayoutNavigation();
+    }
+    void HighlightPage(int id,bool active){
+        var (item,symbol,label)=navigation[id];
+        item.Background=B(active?"#E9FFFFFF":"Transparent");
+        symbol.Foreground=B(active?Accent:Muted);
+        label.Foreground=B(active?Accent:Ink);
+        label.FontWeight=active?FontWeights.SemiBold:FontWeights.Normal;
     }
     void LayoutNavigation(){
         double padding=shortWindow?5:10;
@@ -77,7 +108,7 @@ internal sealed partial class Settings : Window {
         }
     }
     internal void RefreshStatus(){
-        status.Text=m.Preview?"独立演示":m.Conflict?"等待退出腾讯桌面整理":m.Paused?"已暂停":m.Hidden?"格子已隐藏":
+        status.Text=m.Preview?"独立演示":m.Conflict?"等待退出腾讯桌面整理":m.Clean?"纯净壁纸模式":m.Paused?"已暂停":m.Hidden?"格子已隐藏":
             "Windows 原生桌面";
         status.Foreground=B(m.Paused?"#976220":Accent);
     }
@@ -86,18 +117,14 @@ internal sealed partial class Settings : Window {
     internal void Go(int idx,Tile? tile=null){
         styling=tile!=null&&C.Tiles.Contains(tile)?tile:null;
         updatePreview=null;taskbarStatus=null;
-        search?.Cancel();page=idx;nav.Children.Clear();body.Children.Clear();
-        foreach(int i in new[]{0,1,StylePage,TaskbarPage,AudioPage,2,3,4,5}){
-            int id=i;var active=i==page;
-            var item=Btn("",()=>Go(id));
-            System.Windows.Automation.AutomationProperties.SetName(item,names[i]);
-            item.BorderThickness=new(0);item.Background=B(active?"#E9FFFFFF":"Transparent");
-            item.Content=Row(Glyph(icons[i],16,active?Accent:Muted),Txt(names[i],14,active?Accent:Ink,active).Gap(left:13));
-            item.HorizontalContentAlignment=HorizontalAlignment.Left;item.ToolTip=names[i];
-            nav.Children.Add(item);
+        search?.Cancel();
+        if(page!=idx){
+            if(page>=0)HighlightPage(page,false);
+            page=idx;
+            HighlightPage(page,true);
+            heading.Text=names[idx];
         }
-        LayoutNavigation();
-        heading.Text=names[idx];
+        body.Children.Clear();
         RefreshStatus();
         switch(idx){case 0:Home();break;case 1:Groups();break;case 2:Interaction();break;case 3:SystemOptions();break;case 4:Find();break;case StylePage:Appearance();break;case TaskbarPage:TaskbarAppearance();break;case AudioPage:m.Audio.Refresh();AudioPageContent();break;default:Backup();break;}
         pane.ScrollToTop();
@@ -124,11 +151,20 @@ internal sealed partial class Settings : Window {
         return button;
     }
     void Home(){
-        int grouped=C.Tiles.Where(t=>!t.Mapped).Sum(t=>TileFiles.Visible(t).Length);
-        var lead=m.Conflict?"等待退出腾讯桌面整理":m.Paused?"桌面整理已暂停":m.Hidden?"格子已隐藏":
+        // Share one snapshot between the summary and tile cards. Mapped
+        // directories only show a label and never need enumeration here.
+        var sizes=new Dictionary<Tile,int>();
+        int grouped=0;
+        foreach(var tile in C.Tiles){
+            if(tile.Mapped)continue;
+            sizes[tile]=m.Paths(tile,out _).Length;
+            grouped+=sizes[tile];
+        }
+        var lead=m.Conflict?"等待退出腾讯桌面整理":m.Clean?"纯净壁纸模式":m.Paused?"桌面整理已暂停":m.Hidden?"格子已隐藏":
             grouped>0?$"已分组 {grouped} 个项目":"把常用项目拖入格子";
 #if QIGE_VIRTUAL
         var hint=m.Conflict?"退出腾讯桌面整理后，点击恢复整理。":
+            m.Clean?"桌面图标与格子已暂时隐藏。再次切换即可恢复。":
             m.Paused?"Windows 按原设置显示桌面图标，格子和分组已保留。":
             "拖入格子时文件留在原处。格内改名和删除会影响原文件。";
 #else
@@ -139,7 +175,7 @@ internal sealed partial class Settings : Window {
             "格内的复制、改名和删除会作用于真实文件。";
 #endif
         var welcome=Docked(Stack(Txt(lead,22,"White",true),Txt(hint,13,"#DEF6F7").Gap(9)),
-            Btn(m.Paused?"恢复整理":m.Hidden?"显示格子":"暂停整理",m.Hidden?m.Toggle:m.Pause));
+            Btn(m.Clean?"退出纯净模式":m.Paused?"恢复整理":m.Hidden?"显示格子":"暂停整理",m.Hidden?m.Toggle:m.Pause));
         var banner=Box(welcome,"#173850",18,24,"#99FFFFFF");
         banner.Background=new LinearGradientBrush{
             StartPoint=new(0,.1),EndPoint=new(1,.85),
@@ -147,7 +183,8 @@ internal sealed partial class Settings : Window {
         };
         Add(banner,21);
 #if QIGE_VIRTUAL
-        ActionRow("原生桌面图标显示状态",m.VirtualStatus,Btn("刷新状态",Reload));
+        ActionRow("原生桌面图标显示状态",m.VirtualStatus,Btn("重新同步",m.ResyncDesktop));
+        WallpaperRow();
 #endif
         var counts=Docked(Txt("我的格子   "+C.Tiles.Count,16,Ink,true),Actions(Btn("格子外观",()=>Go(StylePage)),Btn("管理格子",()=>Go(1)),Btn("新建格子",()=>m.Create(false),true)));Add(counts);
         var tiles=new UniformGrid{Columns=2};
@@ -156,7 +193,7 @@ internal sealed partial class Settings : Window {
             badge.VerticalAlignment=VerticalAlignment.Center;
             var text=Txt(t.Title,14,Ink,true);text.TextWrapping=TextWrapping.NoWrap;text.TextTrimming=TextTrimming.CharacterEllipsis;
             var detail=new DockPanel();DockPanel.SetDock(badge,Dock.Left);detail.Children.Add(badge);
-            detail.Children.Add(Stack(text,Txt((t.Mapped?"目录映射":m.Paused?"分组已保留":m.Paths(t,out _).Length+" 个项目")+"    "+(t.Locked?"已锁定":t.Folded?"已收起":"已展开"),12,Muted).Gap(4)).Gap(left:12));
+            detail.Children.Add(Stack(text,Txt((t.Mapped?"目录映射":m.Paused?"分组已保留":sizes[t]+" 个项目")+"    "+(t.Locked?"已锁定":t.Folded?"已收起":"已展开"),12,Muted).Gap(4)).Gap(left:12));
             var card=Card(detail).Gap(bottom:8,right:7);
             card.Cursor=Cursors.Hand;card.ToolTip="修改这个格子的外观";
             card.MouseLeftButtonUp+=(_,_)=>Go(StylePage,t);
@@ -170,6 +207,7 @@ internal sealed partial class Settings : Window {
 #endif
     }
     void Groups(){
+        ToggleRow("多屏布局记忆",m.ScreenLayoutStatus,m.ScreenLayoutEnabled,m.SetScreenLayoutEnabled);
         ToggleRow("拖动格子自动对齐","拖动时吸附边缘、中心线和相等间距。缩放时吸附相同高度，按住 Alt 暂停吸附。",C.SnapTiles,on=>{C.SnapTiles=on;m.Changed();});
         var undo=WhenOrganizing("撤销上次整理",m.Undo);
         undo.IsEnabled&=File.Exists(Store.Last);
@@ -224,6 +262,8 @@ internal sealed partial class Settings : Window {
         int OpacityValue()=>target==null?C.Opacity:C.OpacityOf(target);
         bool FrostedValue()=>target==null?C.Frosted:C.FrostedOf(target);
         int RadiusValue()=>target==null?C.Radius:C.RadiusOf(target);
+        int TitleValue()=>target==null?C.TitleSize:C.TitleSizeOf(target);
+        int EdgeValue()=>target==null?C.EdgeOpacity:C.EdgeOpacityOf(target);
         Add(Docked(Txt(target==null?"更改的选项会应用到所有格子。":"仅修改所选格子，拖动时立即预览。",13,Muted),selector));
         var title=Txt(target?.Title??"常用工具",15,"White",true);
         title.TextAlignment=TextAlignment.Center;title.TextWrapping=TextWrapping.NoWrap;title.TextTrimming=TextTrimming.CharacterEllipsis;
@@ -266,6 +306,8 @@ internal sealed partial class Settings : Window {
         void Paint(){
             string color=ColorValue();var alpha=OpacityValue();
             code.Text=color;
+            title.FontSize=TitleValue();
+            outline.Opacity=EdgeValue()/100d;
             bool frosted=FrostedValue();
             double radius=RadiusValue();
             double scale=VisualTreeHelper.GetDpi(art).DpiScaleX;
@@ -311,14 +353,27 @@ internal sealed partial class Settings : Window {
         }
         var transparency=Adjustment("背景透明度",0,100,100-OpacityValue(),"%",v=>C.Style(target,opacity:100-v));
         var radius=Adjustment("圆角弧度",0,32,RadiusValue()," px",v=>C.Style(target,radius:v));
-        Add(Card(Stack(transparency.Gap(4,22),radius.Gap(bottom:4))));
+        var font=Adjustment("标题字号",12,20,TitleValue()," px",v=>C.Style(target,titleSize:v));
+        var edge=Adjustment("边框强度",0,100,EdgeValue(),"%",v=>C.Style(target,edgeOpacity:v));
+        Add(Card(Stack(transparency.Gap(4,22),radius.Gap(bottom:22),font.Gap(bottom:22),edge.Gap(bottom:4))));
         Add(Docked(Txt("只调整背景透明度，文件图标和文字保持清晰。",12,Muted),
             Btn(target==null?"恢复默认外观":"跟随全局外观",()=>{C.Style(target,reset:true);m.Restyle();Reload();})));
         updatePreview=Paint;
         art.Loaded+=(_,_)=>Paint();
         Paint();
     }
+    void WallpaperRow(){
+        ActionRow("纯净壁纸模式","临时隐藏全部桌面图标和格子，保留任务栏。右键桌面或按 Ctrl + Alt + "+C.HotKey+" 可恢复。",
+            Btn(m.Clean?"退出纯净模式":"开启纯净模式",()=>{
+                m.ToggleClean();
+                if(m.Clean&&!m.Preview)Close();
+            }));
+    }
     void Interaction(){
+#if QIGE_VIRTUAL
+        WallpaperRow();
+#endif
+        ToggleRow("展开时淡入图标","为所有格子启用短暂淡入，展开后可立即点击。",C.FadeOnOpen,on=>{C.FadeOnOpen=on;m.Changed();});
         int custom=C.Tiles.Count(t=>t.Auto.HasValue);
         ToggleRow("鼠标移出后自动收起",custom==0?"可在格子右键菜单中单独设置。":$"已有 {custom} 个格子单独设置，其余格子跟随此开关。",
             C.AutoFold,on=>{C.AutoFold=on;m.Restyle();});
@@ -351,7 +406,7 @@ internal sealed partial class Settings : Window {
             if(!m.Preview)Native.Startup(on);
         });
 #endif
-        ActionRow("右键菜单","右键图标打开 Windows 文件菜单。右键格子标题或空白处打开栖格菜单。",Btn("管理格子",()=>Go(1)));
+        ActionRow("右键菜单",Native.HasMenu?"右键桌面空白处可直接开关整理和纯净壁纸模式。Windows 11 可先选“显示更多选项”。":"右键图标打开 Windows 文件菜单，右键格子标题可管理标签页。",Btn("管理格子",()=>Go(1)));
         Add(Txt("日常运行没有任务栏或托盘图标。右键格子可打开设置中心或退出。再次运行栖格也能打开设置中心。",13,Muted));
     }
     void Find(){

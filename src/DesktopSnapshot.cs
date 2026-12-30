@@ -102,23 +102,46 @@ internal static class DesktopSnapshot {
         }
         return moved;
     }
-    internal static DesktopGlyph[] Read(){
+    // Pure wallpaper needs the identity of each desktop item, not its
+    // position, display label or shortcut target. A desktop child PIDL is
+    // already absolute. Acquire an IShellItem only for names that need it.
+    static string ReadPath(DesktopView.IFolderView2 view,int index,string[] roots){
+        nint pidl=0;
+        DesktopView.IShellItem? item=null;
+        try{
+            if(view.Item(index,out pidl)!=0||pidl==0)
+                throw new InvalidOperationException("无法读取桌面图标的路径。");
+            try{return ItemPath(null,pidl,roots);}
+            catch(InvalidOperationException){
+                var iid=typeof(DesktopView.IShellItem).GUID;
+                if(view.GetItem(index,ref iid,out item)!=0||item==null)throw;
+                return ItemPath(item,pidl,roots);
+            }
+        }finally{
+            Marshal.FreeCoTaskMem(pidl);
+            if(item!=null)Marshal.ReleaseComObject(item);
+        }
+    }
+    internal static string[] ReadPaths()=>ReadAll<string>(
+        (view,index,roots,_,_)=>ReadPath(view,index,roots),path=>path);
+    internal static DesktopGlyph[] Read()=>ReadAll<DesktopGlyph>(ReadItem,glyph=>glyph.Path);
+    static T[] ReadAll<T>(Func<DesktopView.IFolderView2,int,string[],int,int,T> read,Func<T,string> identity){
         try{
             return DesktopView.WithView(view=>{
                 var origin=Origin();
                 view.ItemCount(AllView,out int count);
                 if(count<0)throw new InvalidOperationException("桌面项目数量异常。");
                 var roots=Files.Roots().Select(Platform.TrimEnd).ToArray();
-                var glyphs=new DesktopGlyph[count];
+                var items=new T[count];
                 var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 for(int i=0;i<count;i++){
-                    var glyph=ReadItem(view,i,roots,origin.X,origin.Y);
-                    if(!seen.Add(glyph.Path))throw new InvalidOperationException("桌面图标列表正在变化。");
-                    glyphs[i]=glyph;
+                    var item=read(view,i,roots,origin.X,origin.Y);
+                    if(!seen.Add(identity(item)))throw new InvalidOperationException("桌面图标列表正在变化。");
+                    items[i]=item;
                 }
                 view.ItemCount(AllView,out int after);
                 if(after!=count||Origin()!=origin)throw new InvalidOperationException("桌面布局已变化，请稍后重试。");
-                return glyphs;
+                return items;
             });
         }catch(Exception ex) when(ex is COMException or InvalidCastException or InvalidComObjectException or
                                     ArgumentException or OverflowException or IOException or UnauthorizedAccessException){

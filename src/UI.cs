@@ -23,11 +23,16 @@ internal static class UI {
         var c=B(hex).Color;
         return opacity>=48&&(c.R*299+c.G*587+c.B*114)>150000?"#132B3C":"#FFFFFF";
     }
+    static readonly Lazy<BitmapFrame> WindowIcon=new(()=>{
+        var frame=BitmapFrame.Create(new Uri("pack://application:,,,/qige.ico"),BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);
+        if(!frame.IsFrozen)frame.Freeze();
+        return frame;
+    });
     public static void Base(Window w,string title,double width,double height){
         w.Title=title;w.Width=width;w.Height=height;
         w.Background=B(BackgroundColor);w.FontFamily=Cn;w.FontSize=14;
         w.Foreground=B(Ink);w.UseLayoutRounding=true;
-        w.Icon=BitmapFrame.Create(new Uri("pack://application:,,,/qige.ico"));
+        w.Icon=WindowIcon.Value;
         w.WindowStartupLocation=WindowStartupLocation.CenterScreen;
         TextOptions.SetTextFormattingMode(w,TextFormattingMode.Display);
     }

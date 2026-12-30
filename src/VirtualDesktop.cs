@@ -86,6 +86,7 @@ internal sealed partial class Manager {
             bool finish=Native.GetCursorPos(out var p)&&dragging;
             var target=finish?At(p):null;
             var slot=target?.InsertAt(p,target==pane);
+            var destination=target?.TabAt(p)??-1;
             var paths=dragPaths;
             if(!dragging&&collapse){
                 pane.SelectOnly(item);
@@ -96,6 +97,11 @@ internal sealed partial class Manager {
             if(edit&&!Paused&&!quitting)pane.ScheduleItemRename(item);
             if(!finish||Paused||quitting)return;
             if(target!=null){
+                // Rebuild the cards only after the source has released capture.
+                if(destination>=0){
+                    if(target==pane){target.MoveTabItems(paths,destination);return;}
+                    target.SwitchTab(destination);
+                }
                 DropInTile(pane,target,paths,slot);
             }else if(!from.Mapped&&IsDesktopPoint(p)){
                 RemovePaths(from,paths.OrderByDescending(x=>Profile.Eq(path,x)).ToArray(),p);

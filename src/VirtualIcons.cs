@@ -18,6 +18,8 @@ internal sealed class VirtualIcons:IDisposable {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool SetProp(nint window,string key,nint value);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern nint RemoveProp(nint window,string key);
     [DllImport("user32.dll")] static extern int GetWindowRgn(nint window,nint region);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern nint SendMessageTimeout(
+        nint window,uint message,nint w,nint l,uint flags,uint timeout,out nuint result);
     [DllImport("gdi32.dll")] static extern nint CreateRectRgn(int l,int t,int r,int b);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(nint obj);
     [DllImport("shell32.dll",CharSet=CharSet.Unicode)]
@@ -37,7 +39,7 @@ internal sealed class VirtualIcons:IDisposable {
     });
     const string Key="QiGe.Virtual0517.";
     nint ticket,list,link;
-    bool enabled,disposed,attached,dirty;
+    bool enabled,disposed,attached,dirty,clean;
     int failures;
     uint sequence;
     MemoryMappedFile? payload;
@@ -49,12 +51,18 @@ internal sealed class VirtualIcons:IDisposable {
             .Where(p=>TileFiles.AtDesktop(p,roots)&&TileFiles.Exists(p)).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
     internal void Start(nint handle)=>ticket=handle;
-    internal void Update(Profile profile,bool active){
+    internal void Retry(){failures=0;dirty=true;}
+    internal void Update(Profile profile,bool active,bool pure=false){
         if(disposed||ticket==0)return;
         var next=Members(profile);
+        // Keep the complete list for this session only. Previously detached
+        // paths are no longer visible to IFolderView. A new item on the
+        // desktop while clean is handled by Poll, including namespace icons.
+        if(pure&&clean)next.UnionWith(grouped);
+        clean=pure;
         dirty|=!next.SetEquals(grouped);
         grouped=next;
-        enabled=active&&grouped.Count!=0;
+        enabled=active&&(clean||grouped.Count!=0);
         if(!enabled)failures=0;
         Poll();
     }
@@ -101,6 +109,13 @@ internal sealed class VirtualIcons:IDisposable {
                     Status=enabled?"等待 Windows 显示桌面图标。":"已还原原生图标。";return;
                 }
             }
+            if(clean){
+                // LVM_GETITEMCOUNT has no pointers and does not access files.
+                if(SendMessageTimeout(current,0x1004,0,0,2,80,out var visibleCount)!=0&&visibleCount>0){
+                    foreach(var path in DesktopSnapshot.ReadPaths())dirty|=grouped.Add(path);
+                }
+                if(grouped.Count==0){Status="纯净壁纸模式 · 当前桌面已清空显示。";return;}
+            }
             if(!attached){
                 if(failures>=3){Status="桌面视图不支持虚拟收纳，已恢复图标。暂停后恢复整理可重试。";return;}
                 if(Kind(current)!=0){Status="桌面已有裁剪设置，保留原生图标。";return;}
@@ -125,7 +140,8 @@ internal sealed class VirtualIcons:IDisposable {
             if((long)GetProp(ticket,Key+"Applied")!=sequence){Status="正在更新桌面分组。";return;}
             failures=0;
             var count=(long)GetProp(ticket,Key+"Count");
-            Status=$"已虚拟收纳 {count} 项。入格项目不参与桌面排序和拖放。";
+            Status=clean?$"纯净壁纸模式 · 已暂时隐藏 {count} 个桌面项目。":
+                $"已虚拟收纳 {count} 项。入格项目不参与桌面排序和拖放。";
         }catch(Exception ex){
             if(attached)Release();
             if(Status!=ex.Message)Store.Log(ex);
