@@ -115,7 +115,7 @@ internal sealed partial class Settings {
         return Choice(values.Select(Label).ToArray(),Array.IndexOf(values,current),i=>change(values[i]));
     }
 
-    static ScrollViewer Scroller(UIElement child){
+    internal static ScrollViewer Scroller(UIElement child){
         var viewer=new ScrollViewer{Content=child,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Foreground=B(Muted),Focusable=false};
         if(!SystemParameters.HighContrast)viewer.Template=SettingsScrollTemplate;

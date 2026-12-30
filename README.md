@@ -1,26 +1,27 @@
 # 栖格桌面 · QiGe Desktop
 
-**0.6.1 · Windows 11 x64**　把常用文件和快捷方式放进可折叠的格子，按标签页切换。格子外仍是 Windows 原生桌面，可以框选、排序和操作交互式壁纸。
+**0.6.2 · Windows 11 x64**　把常用文件和快捷方式放进可折叠的格子，按标签页切换。格子外仍是 Windows 原生桌面，可以框选、排序和操作交互式壁纸。
 
-**[下载安装程序](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.1/QiGeDesktop-0.6.1-Setup-x64.exe)**　·　[便携版](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.1/QiGeDesktop-0.6.1-win-x64.zip)　·　[完整源码](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.1/QiGeDesktop-0.6.1-source.zip)　·　[发布页与校验值](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.6.1)
+**[下载安装程序](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.2/QiGeDesktop-0.6.2-Setup-x64.exe)**　·　[便携版](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.2/QiGeDesktop-0.6.2-win-x64.zip)　·　[完整源码](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.2/QiGeDesktop-0.6.2-source.zip)　·　[发布页与校验值](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.6.2)
 
 [使用说明](docs/USAGE-060.md)　·　[Wallpaper Engine 实测步骤](docs/WALLPAPER-061.md)　·　[开发与构建](docs/DEVELOPMENT-061.md)　·　[验证记录](docs/VERIFY-060.md)　·　[版本记录](CHANGELOG.md)
 
-## 从 0.5.19 升级后
+## 常用操作
 
 | 想做什么 | 从哪里开始 |
 |---|---|
+| 清理卸载后留下的快捷方式 | 打开「设置中心 → 桌面概览 → 扫描失效项」，勾选后确认回收 |
 | 快速开启或退出整理 | 安装后右键桌面空白处 → 显示更多选项 → 栖格桌面 · 开启或退出整理。完全退出后还可以用它重新启动 |
 | 只看壁纸 | 同一菜单选“栖格桌面 · 纯净壁纸模式”。暂时隐藏所有格子和桌面图标，保留任务栏，再选一次恢复 |
 | 将同一格分成几页 | 右键普通格子 → 标签页 → 新建标签页。把项目拖到页签上即可换页，排序独立保存 |
 | 在不同屏幕组合之间切换 | “格子与图标”默认开启多屏布局记忆，保存最近 12 套格子位置和大小 |
 | 调整视觉效果 | “格子外观”可单独调整标题字号与边框强度。“壁纸交互”可关闭展开淡入 |
 
-0.6.1 优化了右键切换和设置中心加载。格子按可视范围加载图标，长时间收起后释放闲置资源。[查看测试方法和结果](docs/VERIFY-060.md)
+0.6.2 可以识别已卸载的 Steam 游戏。双击格子里的游戏图标，可选择移到回收站、取消或用 Steam 打开。[查看测试方法和结果](docs/VERIFY-060.md)
 
 ## 开始使用
 
-1. 安装版可选择安装目录和桌面快捷方式，安装后从开始菜单搜索「栖格桌面」。便携版请完整解压到独立目录，再运行 `栖格桌面.exe`。两者均使用系统的 .NET Framework 4.8 或更高版本。发布文件未签名，请对照 [SHA256SUMS.txt](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.1/SHA256SUMS.txt) 校验。
+1. 安装版可选择安装目录和桌面快捷方式，安装后从开始菜单搜索「栖格桌面」。便携版请完整解压到独立目录，再运行 `栖格桌面.exe`。两者均使用系统的 .NET Framework 4.8 或更高版本。发布文件未签名，请对照 [SHA256SUMS.txt](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.2/SHA256SUMS.txt) 校验。
 2. 正常退出其他桌面整理工具。检测到腾讯桌面整理时栖格会暂停，退出腾讯桌面整理后可在「桌面概览」中恢复整理。
 3. 拖动桌面图标到格子中试用。**新加入的项目保留原路径**，整理时暂时从 Windows 桌面视图移除。拖回桌面即可解除分组。格内改名和删除会影响原件。
 4. 右键格子标题或空白处进入设置中心或退出。按 `Ctrl + Alt + G` 临时隐藏或显示格子。开机自启可在「启动设置」中管理。
@@ -59,6 +60,8 @@
 
 如果软件已卸载，双击格内的快捷方式或按 `Enter`，栖格在确认目标不存在时会询问是否将这个快捷方式移到回收站。默认选中「取消」。确认后会再次检查目标，避免删除已修复的链接。
 
+扫描会检查个人桌面、公共桌面和普通格子的所有标签页。支持 Steam 游戏以及带本地游戏路径的部分 Epic Games、GOG Galaxy 快捷方式。若无法读取游戏库或确认游戏已卸载，原链接会保留。[查看适用范围](docs/USAGE-060.md#打开和清理快捷方式)
+
 在展开的格子内，选中一项或多项后按 `Delete`。核对完整路径，点击“移到回收站”。**删除快捷方式只移除链接。直接选中的文件和文件夹会从原位置移除，映射文件夹也一样。** 如只想解除分组，请把图标拖回桌面。
 
 <details>
@@ -90,9 +93,9 @@
 
 格子使用独立小窗口，格外保留系统桌面。格子展开时，标题栏和内容区域接收鼠标操作。如果常用热点被挡住，可以挪开格子，或打开“鼠标移出后自动收起”。拖动壁纸经过已收起的标题栏时，格子不会自动展开。
 
-**0.6.1 的真实 Wallpaper Engine 交互待实机验证。** 请先用同一张壁纸的同一热点对比退出、正常整理、格子收起和纯净模式。需要定位丢失的鼠标事件时，可在 Wallpaper Engine 中导入计数页。浏览器测试和窗口命中采样各自只覆盖一部分行为。
+**0.6.2 的真实 Wallpaper Engine 交互待实机验证。** 请先用同一张壁纸的同一热点对比退出、正常整理、格子收起和纯净模式。需要定位丢失的鼠标事件时，可在 Wallpaper Engine 中导入计数页。浏览器测试和窗口命中采样各自只覆盖一部分行为。
 
-[下载壁纸计数页](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.1/QiGeDesktop-0.6.1-wallpaper-test.zip) · [实测步骤和记录表](docs/WALLPAPER-061.md)
+[下载壁纸计数页](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.2/QiGeDesktop-0.6.2-wallpaper-test.zip) · [实测步骤和记录表](docs/WALLPAPER-061.md)
 
 ## 常用操作
 
@@ -129,6 +132,6 @@
 .\installer\compile.ps1 -VirtualInstalled
 ```
 
-第一步准备共用运行文件，第二步生成 0.6.1 安装版和便携版共用的 `.build\virtual-installed\栖格桌面`，最后一步生成安装程序。若只需修改 C# 代码，可复用同版便携包里的原生组件，详见[开发与构建](docs/DEVELOPMENT-061.md)。
+第一步准备共用运行文件，第二步生成当前版本安装版和便携版共用的 `.build\virtual-installed\栖格桌面`，最后一步生成安装程序。若只需修改 C# 代码，可复用同版便携包里的原生组件，详见[开发与构建](docs/DEVELOPMENT-061.md)。
 
 [开发说明](docs/DEVELOPMENT-061.md) · [回归验证](docs/VERIFY-060.md) · [Wallpaper Engine 实机记录](docs/WALLPAPER-061.md) · [上游来源与许可](docs/TTB-052.md)

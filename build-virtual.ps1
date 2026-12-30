@@ -10,11 +10,11 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
 $env:DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE='1'
 $env:DOTNET_NOLOGO='1'
 if(!$Runtime){$Runtime=Join-Path $PWD '.build\compact\栖格桌面'}
-if(!$Folder){$Folder=if($Installed -and !$Checks){'.build\virtual-installed\栖格桌面'}elseif($Checks){'.build\virtual061\checks'}else{'dist\0.6.1-virtual\栖格桌面'}}
+if(!$Folder){$Folder=if($Installed -and !$Checks){'.build\virtual-installed\栖格桌面'}elseif($Checks){'.build\virtual062\checks'}else{'dist\0.6.2-virtual\栖格桌面'}}
 $out=[IO.Path]::GetFullPath((Join-Path $PWD $Folder))
-if(!$out.StartsWith("$PWD\dist\0.6.1-virtual\",[StringComparison]::OrdinalIgnoreCase) -and
+if(!$out.StartsWith("$PWD\dist\0.6.2-virtual\",[StringComparison]::OrdinalIgnoreCase) -and
    !($Installed -and !$Checks -and $out -eq "$PWD\.build\virtual-installed\栖格桌面") -and
-   !$out.StartsWith("$PWD\.build\virtual061\",[StringComparison]::OrdinalIgnoreCase)){throw 'Unexpected output folder'}
+   !$out.StartsWith("$PWD\.build\virtual062\",[StringComparison]::OrdinalIgnoreCase)){throw 'Unexpected output folder'}
 [void][IO.Directory]::CreateDirectory($out)
 foreach($name in 'ExplorerTAP.dll','QiGeTrayPosition.dll','QiGeAppearance.dll','TranslucentTB-LICENSE.md','TranslucentTB-NOTICES.txt','ThirdPartyNotices.txt'){
     Copy-Item -LiteralPath (Join-Path $Runtime $name) -Destination $out -Force
@@ -38,7 +38,7 @@ if($LASTEXITCODE){throw 'Desktop component failed'}
 $display=(Get-FileHash -LiteralPath "$out\QiGeIconView17.dll").Hash
 & "$Sdk\dotnet.exe" publish src\QiGe.csproj --nologo -c Release -o $out -p:VirtualPreview=true "-p:VirtualInstalled=$($Installed.IsPresent)" -p:Compact=true "-p:QiGeChecks=$($Checks.IsPresent)" "-p:QiGeDisplayHash=$display" "-p:QiGeLayoutHash=$tray" -p:DebugType=None -p:DebugSymbols=false
 if($LASTEXITCODE){throw 'Virtual preview build failed'}
-if((Get-Item -LiteralPath "$out\栖格桌面.exe").VersionInfo.FileVersion.Trim() -ne '0.6.1.0'){throw 'Unexpected version'}
+if((Get-Item -LiteralPath "$out\栖格桌面.exe").VersionInfo.FileVersion.Trim() -ne '0.6.2.0'){throw 'Unexpected version'}
 if($Installed){Copy-Item -LiteralPath 'docs\USAGE-060.md' -Destination "$out\使用说明.txt" -Force}
 elseif(Test-Path -LiteralPath 'docs\USAGE-060.md'){Copy-Item -LiteralPath 'docs\USAGE-060.md' -Destination "$out\测试说明.md" -Force}
 Write-Output $out

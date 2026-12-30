@@ -712,6 +712,7 @@ internal static class Checks {
             Expect(typeof(Manager).Assembly.GetType("QiGe.LooseIcon")==null,"程序不包含替代 Windows 桌面图标的窗口");
             await CommandDialogs(real,work,output,Expect);
             MissingShortcutChecks.Run(manager,real,work,output,Expect);
+            await GameShortcutChecks.Run(real,work,output,Expect);
             var visual=(Grid)((Border)real.Content).Child;
             var viewer=(ScrollViewer)((Border)visual.Children[1]).Child;
             var entries=(WrapPanel)viewer.Content;

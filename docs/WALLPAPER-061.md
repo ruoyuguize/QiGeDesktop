@@ -1,12 +1,12 @@
-# 0.6.1 · Wallpaper Engine 交互实测
+# 0.6.2 · Wallpaper Engine 交互实测
 
 **先测你平时用的那张壁纸。** 选一个单击后会明显变化的热点，再选一条能看出拖动效果的路径。在同一块屏幕、同一位置反复对比。若壁纸本身不支持拖动，就只记录它支持的动作。
 
-[下载 0.6.1 安装版](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.1/QiGeDesktop-0.6.1-Setup-x64.exe) · [下载计数壁纸](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.1/QiGeDesktop-0.6.1-wallpaper-test.zip) · [使用说明](https://github.com/ruoyuguize/QiGeDesktop/blob/v0.6.1/docs/USAGE-060.md)
+[下载 0.6.2 安装版](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.2/QiGeDesktop-0.6.2-Setup-x64.exe) · [下载计数壁纸](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.2/QiGeDesktop-0.6.2-wallpaper-test.zip) · [使用说明](https://github.com/ruoyuguize/QiGeDesktop/blob/v0.6.2/docs/USAGE-060.md)
 
 ## 五分钟对照
 
-1. 先备份布局和重要原件。安装后从设置中心确认版本号是 0.6.1。正常退出其他整理软件。最小化设置窗口和其他应用，让桌面露出来。
+1. 先备份布局和重要原件。安装后从设置中心确认版本号是 0.6.2。正常退出其他整理软件。最小化设置窗口和其他应用，让桌面露出来。
 2. 右键桌面空白处 → 显示更多选项 → **栖格桌面 · 开启或退出整理**。先让栖格完全退出，用原壁纸试 5 次单击和 1 次拖动。如果退出后也没反应，先检查所选壁纸的交互设置及暂停状态。
 3. 用同一命令开启整理。在格子、桌面图标和任务栏以外重试。再在桌面新建一个临时文本文件，记住其图标位置，将它拖进普通格子。等图标消失后，测原图标中心和边缘。
 4. 展开再收起一个格子。点击刚露出的原内容区，再从壁纸空白处按住左键拖过收起的标题栏。观察格子有没有意外展开、拖动是否中断。展开的格子和标题栏本身需要接收点击。
@@ -38,4 +38,4 @@
 | 纯净壁纸模式 | | /5 | | |
 | 恢复整理 | | /5 | | |
 
-**本次发布的验证范围**　浏览器已验证计数页自身的事件处理。双屏窗口命中采样中，纯净模式没有采样点落到栖格窗口，正常整理时栖格命中点都在已收起的格子标题栏内。0.6.1 尚待在真实 Wallpaper Engine 中验证点击、拖动和悬停。
+**验证范围**　0.6.1 的浏览器测试已验证计数页自身的事件处理。双屏窗口命中采样中，纯净模式没有采样点落到栖格窗口，正常整理时栖格命中点都在已收起的格子标题栏内。0.6.2 尚待在真实 Wallpaper Engine 中验证点击、拖动和悬停。

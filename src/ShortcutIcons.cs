@@ -7,7 +7,9 @@ internal static class ShortcutIcons {
     internal interface IShellLink {
         [PreserveSig] int GetPath([Out,MarshalAs(UnmanagedType.LPWStr)]StringBuilder path,int size,nint data,uint flags);
         void GetIDList(out nint id);void SetIDList(nint id);void GetDescription();void SetDescription();
-        void GetWorkingDirectory();void SetWorkingDirectory();void GetArguments();void SetArguments();
+        void GetWorkingDirectory();void SetWorkingDirectory();
+        [PreserveSig] int GetArguments([Out,MarshalAs(UnmanagedType.LPWStr)]StringBuilder args,int size);
+        void SetArguments();
         void GetHotkey();void SetHotkey();void GetShowCmd();void SetShowCmd();
         [PreserveSig] int GetIconLocation([Out,MarshalAs(UnmanagedType.LPWStr)]StringBuilder path,int size,out int index);
     }

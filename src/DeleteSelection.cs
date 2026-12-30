@@ -60,14 +60,14 @@ internal static class RecycleBin {
     internal static bool Matches(string[] paths,Stamp[] expected)=>
         paths.Length==expected.Length&&paths.Select(Identify).SequenceEqual(expected);
 
-    internal static Window Confirmation(Window owner,string[] paths,string? missingTarget=null){
+    internal static Window Confirmation(Window owner,string[] paths,string? missingTarget=null,Action? steamOpen=null){
         bool links=paths.All(p=>Files.Shortcut(p)&&!Directory.Exists(p));
         var prompt=new Window{ShowInTaskbar=false,ResizeMode=ResizeMode.NoResize};
         Base(prompt,"栖格桌面  /  删除确认",516,missingTarget!=null?325:Math.Min(430,259+Math.Max(0,paths.Length-1)*28));
         if(owner.IsVisible)prompt.Owner=owner;
-        var title=Txt(missingTarget!=null?"找不到目标，删除这个快捷方式吗？":$"将 {paths.Length} 个{(links?"快捷方式":"项目")}移到回收站？",17,Ink,true);
+        var title=Txt(steamOpen!=null?"Steam 显示游戏未安装，移除快捷方式吗？":missingTarget!=null?"找不到目标，删除这个快捷方式吗？":$"将 {paths.Length} 个{(links?"快捷方式":"项目")}移到回收站？",17,Ink,true);
         bool mapped=owner is TileWindow pane&&pane.Tile.Mapped;
-        var description=Txt(missingTarget!=null?
+        var description=Txt(steamOpen!=null?"只回收这个快捷方式。想重新安装游戏，可以用 Steam 打开。":missingTarget!=null?
             (mapped?"程序可能已卸载或移动。只回收映射文件夹里的这个快捷方式。":
                     "程序可能已卸载或移动。只将这个快捷方式移到回收站。"):links?"只移除快捷方式，目标程序和文件会保留。":
             mapped?"所选项目将从映射的源文件夹移除。快捷方式只移除链接。":
@@ -81,6 +81,10 @@ internal static class RecycleBin {
         var confirm=Btn("移到回收站",()=>prompt.DialogResult=true,true);
         confirm.Background=confirm.BorderBrush=B("#AE3442");
         var actions=Row(cancel.Gap(right:10),confirm);actions.HorizontalAlignment=HorizontalAlignment.Right;
+        if(steamOpen!=null)actions.Children.Insert(0,Btn("用 Steam 打开",()=>{
+            prompt.DialogResult=false;
+            steamOpen();
+        }).Gap(right:10));
         var content=new DockPanel{Margin=new Thickness(20)};
         DockPanel.SetDock(title,Dock.Top);content.Children.Add(title);
         DockPanel.SetDock(description,Dock.Top);content.Children.Add(description.Gap(8,12));
@@ -135,21 +139,25 @@ internal sealed partial class Manager {
         if(Preview)return false;
         return ConfirmRecycle(owner,paths,null);
     }
-    internal void OpenItem(TileWindow owner,string path){
-        if(Deleting||Paused||Hidden||quitting||!owner.IsVisible)return;
+    internal void OpenItem(Window owner,string path){
+        if(Deleting||quitting||!owner.IsVisible||owner is TileWindow&&(Paused||Hidden))return;
         var missing=MissingShortcut.Inspect(path);
         if(missing==null){Native.Open(path);return;}
         // A double click refers to just this card, even during a multi-selection.
-        owner.WithMenu(()=>ConfirmRecycle(owner,new[]{path},missing));
+        void Prompt()=>ConfirmRecycle(owner,new[]{path},new[]{missing},true);
+        if(owner is TileWindow pane)pane.WithMenu(Prompt);else Prompt();
     }
-    bool ConfirmRecycle(TileWindow owner,string[] paths,MissingShortcut? missing){
+    bool ConfirmRecycle(Window owner,string[] paths,MissingShortcut[]? missing,bool opening=false){
         Deleting=true;
         try{
             if(RecycleBin.Check(paths) is string issue){Warn(issue);return true;}
-            var expected=missing==null?paths.Select(RecycleBin.Identify).ToArray():new[]{missing.Identity};
-            if(RecycleBin.Confirmation(owner,paths,missing?.Target).ShowDialog()!=true||
-               quitting||Paused||Hidden||!owner.IsVisible)return true;
-            if(missing!=null&&MissingShortcut.Inspect(missing.PathName)!=missing){
+            var expected=missing?.Select(item=>item.Identity).ToArray()??paths.Select(RecycleBin.Identify).ToArray();
+            var item=missing?.Length==1?missing[0]:null;
+            Action? steamOpen=opening&&item?.Steam==true?()=>Native.Open(item.Target):null;
+            if(RecycleBin.Confirmation(owner,paths,item?.Description,steamOpen).ShowDialog()!=true||
+               quitting||owner is TileWindow&&(Paused||Hidden)||!owner.IsVisible)return true;
+            var steam=new SteamInstall();
+            if(missing!=null&&missing.Any(entry=>MissingShortcut.Inspect(entry.PathName,steam.Removed)!=entry)){
                 Warn("快捷方式或目标已变化，已取消删除。请重新打开。");
                 return true;
             }

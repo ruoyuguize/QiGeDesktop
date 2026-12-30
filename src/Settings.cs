@@ -2,10 +2,10 @@ namespace QiGe;
 
 internal sealed partial class Settings : Window {
 #if QIGE_INSTALLED
-    const string VersionLabel="0.6.1";
+    const string VersionLabel="0.6.2";
     const string SettingsTitle="栖格桌面  /  设置中心";
 #elif QIGE_VIRTUAL
-    const string VersionLabel="0.6.1 测试版";
+    const string VersionLabel="0.6.2 测试版";
     const string SettingsTitle="栖格桌面 "+VersionLabel+"  /  设置中心";
 #else
     const string VersionLabel="0.5.15";
@@ -200,6 +200,7 @@ internal sealed partial class Settings : Window {
             tiles.Children.Add(card);
         }
         if(C.Tiles.Count>0)Add(tiles,6);
+        ActionRow("失效快捷方式","检查桌面和普通格子的快捷方式，确认后仅回收勾选的链接。",WhenOrganizing("扫描失效项",()=>m.ScanShortcuts(this)));
 #if QIGE_VIRTUAL
         ActionRow("一键整理",m.Paused?"恢复整理后可预览桌面分类。":"预览并确认分组。文件和快捷方式的路径保持不变。",WhenOrganizing("预览分类",m.Arrange));
 #else
@@ -444,10 +445,10 @@ internal sealed partial class Settings : Window {
             }catch(OperationCanceledException){}catch(Exception e){note.Text=e.Message;}
         }
         q.KeyDown+=(_,e)=>{if(e.Key==Key.Enter)Search();};
-        list.MouseDoubleClick+=(_,_)=>{if(list.SelectedItem is Result item)Native.Open(item.Path);};
+        list.MouseDoubleClick+=(_,_)=>{if(list.SelectedItem is Result item)m.OpenItem(this,item.Path);};
         var options=Row(scope,Btn("查找",Search,true).Gap(left:8),Btn("停止",()=>{search?.Cancel();note.Text="已停止";}).Gap(left:8));
         Add(Docked(field,options));Add(note);Add(Box(list,"#CCFFFFFF",12,9,"#E7FFFFFF"));
-        Add(Actions(Btn("打开",()=>{if(list.SelectedItem is Result r)Native.Open(r.Path);}),Btn("所在位置",()=>{if(list.SelectedItem is Result r)Native.Reveal(r.Path);})));
+        Add(Actions(Btn("打开",()=>{if(list.SelectedItem is Result r)m.OpenItem(this,r.Path);}),Btn("所在位置",()=>{if(list.SelectedItem is Result r)Native.Reveal(r.Path);})));
         Add(Txt("磁盘查找按需遍历，跳过隐藏项、系统目录、重解析点和无权限路径。不会建立常驻索引。",12,Muted));q.Focus();
     }
     sealed record Result(string Path){public string Display=>Files.Title(Path)+"      "+Path;}

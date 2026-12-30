@@ -35,7 +35,7 @@ internal static class MissingShortcutChecks {
         string damaged=Path.Combine(dir,"损坏.lnk");
         File.WriteAllText(damaged,"invalid");
         expect(MissingShortcut.Inspect(damaged)==null,"无法解析快捷方式时不建议删除");
-        foreach(var address in new[]{"https://example.org/","steam://rungameid/123","file://server/share/example.exe"}){
+        foreach(var address in new[]{"https://example.org/","steam://store/123","file://server/share/example.exe"}){
             File.WriteAllText(url,"[InternetShortcut]\r\nURL="+address+"\r\nIconFile="+exe);
             expect(MissingShortcut.Inspect(url)==null,"保留非本地链接 "+address);
         }
