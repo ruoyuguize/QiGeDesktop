@@ -703,6 +703,12 @@ internal static class Checks {
             var real=new TileWindow(standalone,manager.Config,manager,staged:true);
             real.Show();real.Place();await Task.Delay(120);
             var desktop=Native.DesktopHost();
+            Expect(Manager.DesktopChanged(3,11,0,0,11,22)&&Manager.DesktopChanged(0x8004,22,-4,0,11,22),
+                "显示桌面取得前台或桌面线程重排顶层窗口时立即检查格子层级");
+            Expect(!Manager.DesktopChanged(3,33,0,0,11,22)&&!Manager.DesktopChanged(0x8004,11,-4,0,11,22)&&
+                !Manager.DesktopChanged(0x8004,22,-4,1,11,22)&&!Manager.DesktopChanged(0x8004,22,-4,0,0,22)&&
+                !Manager.DesktopChanged(0x800B,22,-4,0,11,22),
+                "不响应普通应用激活、图标重排、子对象、桌面失效和位置通知");
             Expect(Native.ArrangeDesktop(desktop,new List<nint>{real.Hwnd},out var zError)&&Native.GetWindow(desktop,3)==real.Hwnd,$"窗格直接位于桌面上方，错误 {zError}");
             Expect(real.Staged&&real.IsVisible&&Native.IsWindowVisible(real.Hwnd)&&real.Opacity==0&&
                 !real.IsHitTestVisible&&!standalone.Folded,"接管前窗格已定位，暂不绘制、不接收输入");

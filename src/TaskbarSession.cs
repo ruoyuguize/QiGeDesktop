@@ -12,6 +12,13 @@ internal static class TaskbarSession {
         Native.GetWindowThreadProcessId(h,out uint owner);
         return h!=0&&pid!=0&&owner==pid&&Native.ClassName(h) is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
     }
+    // This Explorer surface spans monitors to dismiss the language panel on
+    // click. Its bounds and hit tests do not represent a covering application.
+    internal static bool InputSwitchOverlay(string cls,uint owner,uint shell=0){
+        if(cls!="Shell_InputSwitchDismissOverlay"||owner==0)return false;
+        if(shell==0)Native.GetWindowThreadProcessId(Native.GetShellWindow(),out shell);
+        return owner==shell;
+    }
     internal static IEnumerable<nint> Bars(){
         foreach(string cls in new[]{"Shell_TrayWnd","Shell_SecondaryTrayWnd"}){
             nint h=0;

@@ -38,7 +38,8 @@ internal sealed partial class TaskbarScene {
                 "#32768" or "Windows.UI.Input.InputSite.WindowClass" or "Shell_TrayWnd::Overflow" or
                 "XamlExplorerHostIslandWindow" or "TopLevelWindowForOverflowXamlIsland")continue;
             Native.GetWindowThreadProcessId(h,out uint pid);
-            if(pid==0||DwmGetWindowAttribute(h,14,out var cloaked,4)==0&&cloaked!=0)continue;
+            if(pid==0||TaskbarSession.InputSwitchOverlay(cls,pid)||
+               DwmGetWindowAttribute(h,14,out var cloaked,4)==0&&cloaked!=0)continue;
             var name=Name(pid);
             if(Special(name,cls,"")!=0||Profile.Eq(name,"wallpaper64.exe")||Profile.Eq(name,"wallpaper32.exe")||
                Profile.Eq(name,"ShellExperienceHost.exe")||Profile.Eq(name,"Widgets.exe"))continue;

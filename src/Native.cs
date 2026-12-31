@@ -145,7 +145,9 @@ internal static class Native {
         for(int i=0;i<band.Count&&prior!=0&&prior!=anchor&&band.Contains(prior);i++)
             prior=GetWindow(prior,previous);
         bool anchored=prior==anchor;
-        if(!anchored&&host==GetShellWindow()){
+        // Show Desktop can raise Progman above the tiles. Sending the first
+        // tile to HWND_BOTTOM then puts it behind the desktop for a frame.
+        if(!anchored&&GetWindow(host,next)==0&&host==GetShellWindow()){
             var original=GetWindow(anchor,previous);
             if(SetWindowPos(anchor,bottom,0,0,0,0,placeOnly)){
                 anchored=GetWindow(host,previous)==anchor;

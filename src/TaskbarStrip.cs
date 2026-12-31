@@ -55,7 +55,13 @@ internal sealed class TaskbarStrip:IDisposable {
         if(b.L<screen.Left||b.T<screen.Top||b.R>screen.Right||b.B>screen.Bottom||
            Math.Min(b.W,b.H)>Math.Min(screen.Width,screen.Height)/3)return false;
         var hit=Native.WindowFromPoint(new Native.Pt(b.L+b.W/2,b.T+b.H/2));
-        return hit==tray||Native.GetAncestor(hit,2)==tray;
+        var root=Native.GetAncestor(hit,2); // GA_ROOT
+        if(hit==tray||root==tray)return true;
+        // The input switcher places a transparent click-to-dismiss surface
+        // over both taskbars. Keep drawing beneath it without taking input.
+        if(root==0||!TaskbarSession.Valid(tray,out var shell))return false;
+        Native.GetWindowThreadProcessId(root,out var owner);
+        return TaskbarSession.InputSwitchOverlay(Native.ClassName(root),owner,shell);
     }
     internal static bool IsBottom(nint tray,Native.RectI bar){
         if(bar.W<=bar.H)return false;

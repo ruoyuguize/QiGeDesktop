@@ -35,7 +35,7 @@
   <Choose>
     <When Condition="'$(VirtualPreview)' == 'true'">
       <PropertyGroup>
-        <Version>0.6.2</Version>
+        <Version>0.6.4</Version>
       </PropertyGroup>
     </When>
   </Choose>

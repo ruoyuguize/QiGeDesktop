@@ -331,8 +331,8 @@ internal sealed partial class Manager: IDisposable {
 #if QIGE_VIRTUAL
         if(!initial&&!Preview)UpdateVirtualView();
 #endif
-        if(Paused||Preview)return;
-        host=Native.DesktopHost();
+        if(Paused||Preview){WatchDesktop(0);return;}
+        WatchDesktop(Native.DesktopHost());
         foreach(var t in Config.Tiles){
             var win=new TileWindow(t,Config,this);Windows.Add(win);
             if(!Hidden&&host!=0){win.Show();win.Place();}
@@ -494,7 +494,7 @@ internal sealed partial class Manager: IDisposable {
         if(Paused)return;
         var next=Native.DesktopHost();
         if(next!=host){
-            host=next;
+            WatchDesktop(next);
             if(host!=0)RefreshDesktopContents();
             if(host==0)foreach(var w in Windows)w.Hide();
         }
@@ -742,7 +742,7 @@ internal sealed partial class Manager: IDisposable {
         if(quitting||Preview)return;
         SaveLayout();
         if(code!=0||dirty)return;
-        quitting=true;poll.Stop();StopWatch();
+        quitting=true;poll.Stop();WatchDesktop(0);StopWatch();
 #if QIGE_VIRTUAL
         virtualIcons.Dispose();
 #else
@@ -758,7 +758,7 @@ internal sealed partial class Manager: IDisposable {
         if(!Preview)dirty=true;
         SaveLayout();
         if(dirty){Warn("布局保存失败，请检查配置目录是否可写。格子将继续运行。");return;}
-        quitting=true;poll.Stop();StopWatch();
+        quitting=true;poll.Stop();WatchDesktop(0);StopWatch();
 #if QIGE_VIRTUAL
         virtualIcons.Dispose();
 #else
@@ -775,7 +775,7 @@ internal sealed partial class Manager: IDisposable {
 #if QIGE_VIRTUAL
         virtualIcons.Dispose();
 #endif
-        SaveLayout();quitting=true;poll.Stop();save.Stop();StopWatch();Taskbar.Dispose();
+        SaveLayout();quitting=true;poll.Stop();WatchDesktop(0);save.Stop();StopWatch();Taskbar.Dispose();
         if(!Preview)Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplayChange;
         Audio.Dispose();
         if(channel!=null){Native.UnregisterHotKey(channel.Handle,87);channel.Dispose();}

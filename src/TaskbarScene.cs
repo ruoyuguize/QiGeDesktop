@@ -54,7 +54,8 @@ internal sealed partial class TaskbarScene {
                 b.L>=monitor.Right||b.R<=monitor.Left||b.T>=monitor.Bottom||b.B<=monitor.Top)continue;
             string cls=Native.ClassName(h);
             if(cls is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Progman" or "WorkerW" or "#32768" or "Windows.UI.Input.InputSite.WindowClass")continue;
-            if(DwmGetWindowAttribute(h,14,out var cloaked,4)==0&&cloaked!=0)continue;
+            if(TaskbarSession.InputSwitchOverlay(cls,pid)||
+               DwmGetWindowAttribute(h,14,out var cloaked,4)==0&&cloaked!=0)continue;
             var process=Name(pid);
             if(string.IsNullOrEmpty(process)||ignore.Contains(process)||Special(process,cls,"")!=0)continue;
             if(!Forms.Screen.FromHandle(h).Bounds.Equals(monitor))continue;

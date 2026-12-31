@@ -1,10 +1,32 @@
-# 栖格桌面 0.6.2 开发交接
+# 栖格桌面 0.6.4 开发交接
 
 > [游戏启动链接解析](../src/GameShortcut.cs)只接受明确的启动命令。[Steam 安装检查](../src/SteamInstall.cs)在每次扫描内共用库清单，确认回收前重读。使用 `--verify` 检查模拟库、失效链接及扫描界面。手动验收时用同一游戏安装、卸载和重装后的链接作对照，确认未安装时仍可选择用 Steam 打开。
 
 [项目首页](../README.md) · [使用说明](USAGE-060.md) · [验证与测速](VERIFY-060.md) · [Wallpaper Engine 实机验证](WALLPAPER-061.md)
 
-在另一台电脑上只想试用交互壁纸时，下载 [v0.6.2 安装包](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.6.2) 即可。需要修改代码时，使用下面的构建流程。正式版从 `build-virtual.ps1 -Installed` 生成，安装版与发布的便携版使用同一套程序文件。
+本版从 `build-virtual.ps1 -Installed` 生成。0.6.3 和 0.6.4 改动位于栖格进程内，继续使用 [v0.6.2](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.6.2) 的四个原生组件。
+
+## 语言栏与任务栏分隔线
+
+打开输入法列表时，资源管理器会创建跨屏的 `Shell_InputSwitchDismissOverlay` 透明窗口，接收点击空白处关闭面板的操作。旧版本通过任务栏中心点判断遮挡，此时双屏都会命中该窗口。
+
+[TaskbarSession.cs](../src/TaskbarSession.cs) 同时核对窗口类和桌面 Explorer 的进程 ID。[TaskbarStrip.cs](../src/TaskbarStrip.cs) 在命中该层时继续绘制。[TaskbarCoverage.cs](../src/TaskbarCoverage.cs) 与 [TaskbarScene.cs](../src/TaskbarScene.cs) 使用相同条件，避免将跨屏透明窗口认作全屏应用。保留已有分隔线的点击穿透和层级，不改变输入法窗口。
+
+复测时在双屏启用上下白线，点语言栏按钮并保持面板打开至少两秒。检查两块屏幕的白线，再切换并切回原输入法。另测关闭面板、应用最大化和全屏避让。
+
+## Win + D 实机回归
+
+显示桌面时，Explorer 可以把桌面宿主抬到格子前面，窗口的可见标志和坐标仍然正常。[DesktopLayerEvents.cs](../src/DesktopLayerEvents.cs) 只订阅桌面宿主线程的前台变化和顶层窗口重排通知，合并后由 UI 线程调用 `Layer()`。格子和背景使用不激活窗口的方式排列在桌面上方。保留 750 毫秒轮询以处理通知丢失和宿主更换。
+
+在运行安装版时，打开一个普通窗口作为前台，保持键鼠空闲。运行 [show-desktop.ps1](../tests/show-desktop.ps1) 时，省略 `-Toggle` 只读取状态。加上该参数会成对发送 Win + D，检查每个标题栏中心实际命中的窗口，并检查原前台窗口是否恢复。
+
+~~~powershell
+.\tests\show-desktop.ps1 -Toggle -Rounds 3
+# 手动开启纯净壁纸模式后执行。完成后关闭纯净模式，再复测正常整理。
+.\tests\show-desktop.ps1 -Toggle -Pure
+~~~
+
+`DesktopMs` 记录从发送快捷键到桌面成为前台的时间。`StableMs` 从桌面成为前台起算，记录最后一次失去命中后恢复稳定的首个采样时间。纯净模式预期可见格子数为零。脚本不切换整理模式，也不判断 Wallpaper Engine 的内容响应。
 
 ## 从 0.5.19 接手
 
@@ -21,14 +43,12 @@
 
 建议在 Windows 11 x64 已登录的交互会话中使用 PowerShell 7、Git 和 .NET 10 SDK。程序目标为 x64 的 .NET Framework 4.8，使用 WPF。下面复用已发布的原生组件，首次构建还需访问 NuGet，打包脚本会下载并校验 Inno Setup 6.7.3 和简体中文语言文件。仅在重编原生组件或编译右键测试工具时需要 MinGW-w64。
 
-### 1. 获取同版本代码与运行文件
+### 1. 准备源码与运行文件
 
-在新目录中检出标签。也可从发布页下载 `QiGeDesktop-0.6.2-source.zip`，解压后进入含 `build-virtual.ps1` 的目录，跳过 Git 步骤。下列各段在同一个 PowerShell 窗口中运行。
+进入当前 0.6.4 源码中含 `build-virtual.ps1` 的目录。下列各段在同一个 PowerShell 窗口中运行。0.6.2 便携版只用于提供原生组件。
 
 ~~~powershell
-git clone --branch v0.6.2 --single-branch https://github.com/ruoyuguize/QiGeDesktop.git QiGeDesktop-062
-Set-Location -LiteralPath .\QiGeDesktop-062
-git switch -c work-062
+if (!(Test-Path -LiteralPath '.\src\DesktopLayerEvents.cs')) { throw '缺少 0.6.3 的桌面层级修复源码。' }
 ~~~
 
 `-Sdk` 指向含 `dotnet.exe` 的目录。`-Runtime` 指向已解压、直接含四个原生 DLL 的应用目录。下面先校验发布包再定位该目录。已自行下载时也可在核对 SHA-256 后手动指定这两个变量。
@@ -62,8 +82,8 @@ $runtime = $dll[0].DirectoryName
 
 ~~~powershell
 .\build-virtual.ps1 -Sdk $sdk -Runtime $runtime -Installed -UseReleaseComponent -Checks
-$checkExe = Join-Path $PWD '.build\virtual062\checks\栖格桌面.exe'
-$out = Join-Path $PWD ('.build\verify-062-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$checkExe = Join-Path $PWD '.build\virtual064\checks\栖格桌面.exe'
+$out = Join-Path $PWD ('.build\verify-064-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $p = Start-Process -FilePath $checkExe -ArgumentList @('--verify', ('"' + $out + '"')) -WindowStyle Hidden -Wait -PassThru
 $log = Join-Path $out 'verification.txt'
 Get-Content -LiteralPath $log -Tail 6
@@ -83,10 +103,10 @@ if ($p.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -Pattern '^failures=
 .\tests\installer.ps1 -VirtualInstalled
 $app = Join-Path $PWD '.build\virtual-installed\栖格桌面'
 (Get-Item -LiteralPath "$app\栖格桌面.exe").VersionInfo.FileVersion
-Get-FileHash -LiteralPath '.\dist\栖格桌面-0.6.2-安装程序-x64.exe' -Algorithm SHA256
+Get-FileHash -LiteralPath '.\dist\栖格桌面-0.6.4-安装程序-x64.exe' -Algorithm SHA256
 ~~~
 
-主程序文件版本应为 `0.6.2.0`。便携版取 `$app` 中的全套文件。安装包和对应的 `.sha256` 位于 `dist`。安装测试使用单独的产品标识、模拟桌面和菜单注册项，会在当前账户下临时创建测试开始菜单入口。安装包重新编译后的摘要可能与发布包不同。
+主程序文件版本应为 `0.6.4.0`。便携版取 `$app` 中的全套文件。安装包和对应的 `.sha256` 位于 `dist`。安装测试使用单独的产品标识、模拟桌面和菜单注册项，会在当前账户下临时创建测试开始菜单入口。安装包重新编译后的摘要可能与发布包不同。
 
 ### 4. 修改原生代码时
 
@@ -105,7 +125,7 @@ $runtime = Join-Path $PWD '.build\compact\栖格桌面'
 | 运行方式 | 配置目录与影响 |
 | --- | --- |
 | 安装版、发布便携版、`-Installed` 正常启动 | 共用 `%USERPROFILE%\.QiGeDesktop`。只有安装程序会注册当前用户的桌面右键命令和开始菜单入口。 |
-| 省略 `-Installed` 的虚拟预览版 | 输出在 `dist\0.6.2-virtual\栖格桌面`。沿用 `%USERPROFILE%\.QiGeDesktop-Preview-060`，首次建档优先读取 `.QiGeDesktop-Preview-0517`，无旧预览布局时从正式配置导入或新建。 |
+| 省略 `-Installed` 的虚拟预览版 | 输出在 `dist\0.6.4-virtual\栖格桌面`。沿用 `%USERPROFILE%\.QiGeDesktop-Preview-060`，首次建档优先读取 `.QiGeDesktop-Preview-0517`，无旧预览布局时从正式配置导入或新建。 |
 | `-Checks` 并指定 `--verify` | 使用本次测试的独立目录。测试报告由 `verification.txt` 和截图组成。 |
 
 预览版与正式版共享真实文件和系统桌面，配置隔离只保护偏好。切换程序前先退出当前实例。开发机切换回旧版前先备份整个正式配置目录、桌面和旧收纳目录中的原件。旧版重写布局时可能丢弃新的标签页和外观字段。回退时退出栖格，使用对应版本的程序和升级前配置快照。
@@ -124,7 +144,7 @@ $runtime = Join-Path $PWD '.build\compact\栖格桌面'
 
 ## 验收与排障
 
-0.6.2 使用第 2 步的 `--verify`、第 3 步的 `tests/installer.ps1 -VirtualInstalled` 和下方只读诊断。安装版正在运行时，可在正常整理状态使用 `.\tests\verify.ps1`。进入纯净模式后改用 `.\tests\verify.ps1 -Pure`。两个命令均不会切换模式。请用本次发布的脚本，旧脚本会将已分组项目误报为缺失。
+使用第 2 步的 `--verify`、第 3 步的 `tests/installer.ps1 -VirtualInstalled` 和下方只读诊断。安装版正在运行时，可在正常整理状态使用 `.\tests\verify.ps1`。进入纯净模式后改用 `.\tests\verify.ps1 -Pure`。两个命令均不会切换模式。请使用当前源码中的脚本，早期脚本会将已分组项目误报为缺失。
 
 - **发布目录报错**　[安装编译脚本](../installer/compile.ps1) 检查文件清单、版本和原生组件摘要。请从干净的源码目录重建同一批产物，避免混入其他版本的 DLL 和测试输出。修改原生组件后重新生成主程序以更新内置摘要。
 - **右键没有入口**　检查是否运行了安装程序。Windows 11 可先打开“显示更多选项”。按[菜单验证步骤](VERIFY-060.md)执行 `--list`，确认两条命令都指向当前安装路径。便携版单独运行不会重新注册旧的命令。
@@ -134,7 +154,7 @@ $runtime = Join-Path $PWD '.build\compact\栖格桌面'
 在已登录的交互会话中，可用刚构建的正式版读取同一账户的桌面状态。以下命令不启动整理。报告仅用于本机排障。
 
 ~~~powershell
-$probe = Join-Path $PWD '.build\virtual062\desktop-state.txt'
+$probe = Join-Path $PWD '.build\virtual064\desktop-state.txt'
 [void][IO.Directory]::CreateDirectory((Split-Path -Parent $probe))
 $p = Start-Process -FilePath "$app\栖格桌面.exe" -ArgumentList @('--probe-readonly', ('"' + $probe + '"')) -WindowStyle Hidden -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw '读取失败，请检查报告旁的 .error.txt 文件。' }

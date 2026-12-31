@@ -77,6 +77,13 @@ internal static class TaskbarChecks {
         expect(TaskbarScene.Special("StartMenuExperienceHost.exe","","")==3&&TaskbarScene.Special("SearchHost.exe","","")==4&&
             TaskbarScene.Special("explorer.exe","","任务视图")==5&&TaskbarScene.Special("explorer.exe","","文件夹")==0,
             "自动识别开始、搜索、任务视图和普通窗口");
+        const string dismiss="Shell_InputSwitchDismissOverlay";
+        expect(TaskbarSession.InputSwitchOverlay(dismiss,7,7)&&
+               !TaskbarSession.InputSwitchOverlay(dismiss,8,7)&&!TaskbarSession.InputSwitchOverlay(dismiss,0,0),
+               "仅认可当前资源管理器的输入法切换透明层，拒绝同名外部窗口和失效进程");
+        expect(!TaskbarSession.InputSwitchOverlay("Windows.UI.Input.InputSite.WindowClass",7,7)&&
+               !TaskbarSession.InputSwitchOverlay("#32768",7,7)&&!TaskbarSession.InputSwitchOverlay(dismiss+"Popup",7,7),
+               "真实面板、菜单和其他遮挡仍遵循任务栏可见性判断");
         var horizontal=new Native.RectI{L=-1920,T=1032,R=0,B=1080};
         var vertical=new Native.RectI{L=0,T=0,R=48,B=1080};
         expect(TaskbarStrip.Bounds(horizontal,false,1) is {L:-1920,R:0,T:1032,B:1033}&&
