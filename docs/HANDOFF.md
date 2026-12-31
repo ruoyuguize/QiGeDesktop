@@ -1,6 +1,6 @@
 # 栖格桌面 · 换电脑接手
 
-**0.6.1 新电脑入口**　[复用便携版组件并构建](DEVELOPMENT-061.md) · [使用说明](USAGE-060.md) · [Wallpaper Engine 实机验证](WALLPAPER-061.md)。以下旧版本命令请配合各自的源码标签使用。
+**新电脑从这里开始**　[复用当前便携版组件并构建](DEVELOPMENT-061.md) · [使用说明](USAGE-060.md) · [Wallpaper Engine 实机验证](WALLPAPER-061.md)。以下旧版本命令请配合各自的源码标签使用。
 
 [项目首页](../README.md) · [使用说明](USAGE-0519.md) · [开发入口](DEVELOPMENT.md) · [回归清单](TESTING.md) · [Wallpaper Engine 实机记录](HOME-TEST.md)
 

@@ -4,7 +4,7 @@
 
 [项目首页](../README.md) · [使用说明](USAGE-060.md) · [验证与测速](VERIFY-060.md) · [Wallpaper Engine 实机验证](WALLPAPER-061.md)
 
-本版从 `build-virtual.ps1 -Installed` 生成。沿用 0.6.5 的 `QiGeIconView65.dll` 和三个任务栏原生组件。公开下载链接仍指向 0.6.5。
+本版从 `build-virtual.ps1 -Installed` 生成。沿用 0.6.5 的 `QiGeIconView65.dll` 和三个任务栏原生组件。[0.6.7 发布附件](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.6.7)中的主程序构建自 `dd2de0d`。此后到发布标签之间只修改验证脚本和文档，便于复用已实测的安装包。
 
 ## 0.6.7 的运行边界
 
@@ -64,7 +64,7 @@
 
 ### 1. 准备源码与运行文件
 
-进入当前 0.6.7 源码中含 `build-virtual.ps1` 的目录。下列各段在同一个 PowerShell 窗口中运行。0.6.5 便携版只用于提供原生组件。
+检出 `v0.6.7` 或解压同版源码，进入含 `build-virtual.ps1` 的目录。下列各段在同一个 PowerShell 窗口中运行。便携包用于提供构建所需的原生组件和许可文件。
 
 ~~~powershell
 if (!(Test-Path -LiteralPath '.\src\IconRefreshChecks.cs')) { throw '缺少 0.6.7 的图标刷新检查源码。' }
@@ -76,9 +76,9 @@ if (!(Test-Path -LiteralPath '.\src\IconRefreshChecks.cs')) { throw '缺少 0.6.
 $ErrorActionPreference = 'Stop'
 $sdk = Split-Path -Parent (Get-Command dotnet.exe).Source
 & "$sdk\dotnet.exe" --list-sdks
-$base = 'https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.5'
-$name = 'QiGeDesktop-0.6.5-win-x64.zip'
-$cache = Join-Path $PWD ('.build\runtime-065-' + [guid]::NewGuid().ToString('N'))
+$base = 'https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.7'
+$name = 'QiGeDesktop-0.6.7-win-x64.zip'
+$cache = Join-Path $PWD ('.build\runtime-067-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($cache)
 $zip = Join-Path $cache $name
 $sums = Join-Path $cache 'SHA256SUMS.txt'
@@ -91,7 +91,7 @@ if ($entry.Count -ne 1 -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Ha
 }
 Expand-Archive -LiteralPath $zip -DestinationPath "$cache\payload"
 $dll = @(Get-ChildItem -LiteralPath "$cache\payload" -File -Recurse -Filter QiGeIconView65.dll)
-if ($dll.Count -ne 1) { throw '请确认已完整解压 0.6.5 x64 便携版。' }
+if ($dll.Count -ne 1) { throw '请确认已完整解压 0.6.7 x64 便携版。' }
 $runtime = $dll[0].DirectoryName
 ~~~
 

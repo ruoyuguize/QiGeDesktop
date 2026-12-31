@@ -1,6 +1,6 @@
 # 栖格桌面测试说明
 
-**0.6.1**　查看[构建、回归与测速](VERIFY-060.md)、[开发交接](DEVELOPMENT-061.md)和[真实壁纸检查步骤](WALLPAPER-061.md)。下文为旧版本的验收历史。
+**当前版本**　查看[构建、回归与测速](VERIFY-060.md)、[开发交接](DEVELOPMENT-061.md)和[真实壁纸检查步骤](WALLPAPER-061.md)。下文为旧版本的验收历史。
 
 [换电脑接手](HANDOFF.md) · [Wallpaper Engine 实机操作和记录表](HOME-TEST.md) · [开发说明](DEVELOPMENT.md)
 
