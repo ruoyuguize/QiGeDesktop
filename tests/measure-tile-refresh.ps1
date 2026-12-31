@@ -1,13 +1,14 @@
-# Compare WPF control updates with the same generated file paths. No visible
+﻿# Compare WPF control updates with the same generated file paths. No visible
 # window, application startup, existing profile, Shell decode or disk scan timing.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$AppDir,
     [ValidateRange(3,101)][int]$Samples=11,
     [ValidateRange(4,500)][int]$Items=500,
-    [string]$Output=(Join-Path $PSScriptRoot '..\.build\tile-bench')
+    [string]$Output
 )
 $ErrorActionPreference='Stop'
+if(!$Output){$Output=Join-Path $PSScriptRoot '..\.build\tile-bench'}
 $app=Get-Item -LiteralPath (Join-Path $AppDir '栖格桌面.exe')
 $dir=[IO.Path]::GetFullPath($Output)
 $framework=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'

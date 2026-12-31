@@ -1,4 +1,4 @@
-# Read-only sampling of currently exposed desktop points. No input, screenshots,
+﻿# Read-only sampling of currently exposed desktop points. No input, screenshots,
 # foreground changes, temporary windows or simulated wallpaper events.
 # .\wall-hits.ps1 before
 # .\wall-hits.ps1 after
@@ -6,10 +6,14 @@
 param(
     [Parameter(Mandatory=$true,Position=0)][ValidateSet('before','after','restored')][string]$Phase,
     [ValidateRange(12,128)][int]$Step=24,
-    [string]$Reference=(Join-Path $PSScriptRoot '..\.build\qa\wall-before.json'),
-    [string]$OutputFile=(Join-Path $PSScriptRoot "..\.build\qa\wall-$Phase.json")
+    [string]$Reference,
+    [string]$OutputFile
 )
 $ErrorActionPreference='Stop'
+# Windows PowerShell 5.1 can evaluate a script's parameter defaults before
+# PSScriptRoot has been set. Resolve optional paths after parameter binding.
+if(!$Reference){$Reference=Join-Path $PSScriptRoot '..\.build\qa\wall-before.json'}
+if(!$OutputFile){$OutputFile=Join-Path $PSScriptRoot "..\.build\qa\wall-$Phase.json"}
 if ($Phase -ne 'before') {
     $before=Get-Content -LiteralPath $Reference -Raw -Encoding utf8 | ConvertFrom-Json
     if ($before.Format -ne 1 -or $before.Phase -ne 'before') { throw 'Invalid baseline' }
@@ -190,9 +194,9 @@ $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
 function Get-WallProcessIds([string[]]$Names){
     Get-Process -Name $Names -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session | Select-Object -ExpandProperty Id
 }
-[uint[]]$qigeIds=@(Get-WallProcessIds @('栖格桌面','QiGeDesktop'))
-[uint[]]$helperIds=@(Get-WallProcessIds @('TranslucentTB'))
-[uint[]]$wallIds=@(Get-WallProcessIds @('wallpaper32','wallpaper64'))
+[uint32[]]$qigeIds=@(Get-WallProcessIds @('栖格桌面','QiGeDesktop'))
+[uint32[]]$helperIds=@(Get-WallProcessIds @('TranslucentTB'))
+[uint32[]]$wallIds=@(Get-WallProcessIds @('wallpaper32','wallpaper64'))
 $snap=[QiGeWallProbe20]::Capture($Step,$qigeIds,$helperIds,$wallIds)
 $records=@{}
 $counts=@{}
