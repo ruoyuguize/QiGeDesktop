@@ -192,6 +192,25 @@ internal sealed partial class TileWindow {
         Fold(true);ReleaseIdleCards();
         expect(cardsDormant&&CardCount==0&&first.Image.Tag==null&&first.Image.Source==null,
             "大格子长时间收起后释放视口和所有卡片");
+
+        // Keep opacity zero and hit testing disabled. Exercise the production
+        // timer with the pointer already outside, without generating input.
+        Tile.Paths.AddRange(files.Take(3));
+        Tile.Auto=true;Profile.CloseMs=150;Tile.Frosted=false;
+        Staged=false;
+        try{
+            Fold(false);var reused=CardAt(0);
+            expect(pending.IsEnabled&&!opening,"首次展开且指针在格外时启动自动收起计时");
+            Fold(true);Fold(false);
+            expect(pending.IsEnabled&&!opening&&CardAt(0)==reused,
+                "快速再次展开复用卡片时无需等待下一次鼠标移出");
+            Fold(true);Tile.Auto=false;Fold(false);
+            expect(!pending.IsEnabled&&!Tile.Folded,"关闭自动收起的格子再次展开后保持打开");
+            Fold(true);Tile.Auto=true;DragHint(true);
+            expect(!Tile.Folded&&!pending.IsEnabled,"拖动经过格子展开时，悬停期间不启动收起计时");
+            DragHint(false);
+            expect(pending.IsEnabled&&!opening,"拖动离开后重新启动自动收起计时");
+        }finally{Fold(true);Staged=true;}
     }
 }
 #endif

@@ -361,6 +361,10 @@ internal sealed partial class TileWindow : Window {
                 .48,1,TimeSpan.FromMilliseconds(100)){FillBehavior=System.Windows.Media.Animation.FillBehavior.Stop});
         }else surface.BeginAnimation(OpacityProperty,null);
         Manager.Changed();
+        // A warm open can reuse every card and never call RenderContents.
+        // If the pointer is already outside, there may be no MouseLeave
+        // event to start the closing timer. Respect hover, drag and editing.
+        if(opening&&!Tile.Folded&&!pending.IsEnabled)Schedule();
     }
     void ToggleLock(){
         Tile.Locked=!Tile.Locked;
