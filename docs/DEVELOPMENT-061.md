@@ -8,7 +8,7 @@
 
 ## 语言栏与任务栏分隔线
 
-打开输入法列表时，资源管理器会创建跨屏的 `Shell_InputSwitchDismissOverlay` 透明窗口，接收点击空白处关闭面板的操作。旧版本通过任务栏中心点判断遮挡，此时双屏都会命中该窗口。
+打开输入法列表时，面板 `Shell_InputSwitchTopLevelWindow` 在动画期间会短暂经过主屏任务栏中心。随后资源管理器的 `Shell_InputSwitchDismissOverlay` 透明窗口接收点击空白处关闭面板的操作。旧版本通过任务栏中心点判断遮挡，此时双屏都会命中该窗口。
 
 [TaskbarSession.cs](../src/TaskbarSession.cs) 同时核对窗口类和桌面 Explorer 的进程 ID。[TaskbarStrip.cs](../src/TaskbarStrip.cs) 在命中该层时继续绘制。[TaskbarCoverage.cs](../src/TaskbarCoverage.cs) 与 [TaskbarScene.cs](../src/TaskbarScene.cs) 使用相同条件，避免将跨屏透明窗口认作全屏应用。保留已有分隔线的点击穿透和层级，不改变输入法窗口。
 

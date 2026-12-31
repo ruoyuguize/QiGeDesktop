@@ -61,7 +61,7 @@ internal sealed class TaskbarStrip:IDisposable {
         // over both taskbars. Keep drawing beneath it without taking input.
         if(root==0||!TaskbarSession.Valid(tray,out var shell))return false;
         Native.GetWindowThreadProcessId(root,out var owner);
-        return TaskbarSession.InputSwitchOverlay(Native.ClassName(root),owner,shell);
+        return TaskbarSession.InputSwitchSurface(Native.ClassName(root),owner,shell);
     }
     internal static bool IsBottom(nint tray,Native.RectI bar){
         if(bar.W<=bar.H)return false;
