@@ -27,7 +27,7 @@ internal sealed partial class TileWindow : Window {
         TextAlignment=TextAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center,
         VerticalAlignment=VerticalAlignment.Center,Height=29,Padding=M(3,1,3,1),MaxLength=256,
         Foreground=B(Ink),Background=Brushes.White,BorderBrush=B("#55BDB4"),BorderThickness=new(1)};
-    readonly List<TextBlock> captions=new();
+    TextBlock? notice;
     string ink="White";
     readonly DispatcherTimer pending=new(DispatcherPriority.Input);
     Native.Pt anchor;
@@ -236,7 +236,7 @@ internal sealed partial class TileWindow : Window {
         // between screens can leave the tile's logical size unchanged.
         if(msg==0x02E0)Dispatcher.BeginInvoke(()=>{
             if(closed)return;
-            Place();Refresh();
+            Place();IconOptionsChanged();
         });
         return 0;
     }
@@ -373,15 +373,21 @@ internal sealed partial class TileWindow : Window {
         label.Text=Tile.Title;Title="栖格 • "+Tile.Title;
         editor.FontSize=label.FontSize=Profile.TitleSizeOf(Tile);
         var color=Profile.ColorOf(Tile);int alpha=Profile.OpacityOf(Tile);
-        ink=OnColor(color,alpha);
+        var nextInk=OnColor(color,alpha);
+        bool recolor=nextInk!=ink||(label.Effect!=null)!=(alpha<55);
+        ink=nextInk;
         shell.Background=Glass.Tint(color,alpha,Profile.FrostedOf(Tile));
         PaintBorder();
         ClipCorners();
         label.Foreground=scroll.Foreground=B(ink);
-        foreach(var c in captions)c.Foreground=B(ink);
-        var contrast=alpha<55?new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=4,ShadowDepth=1,Opacity=.95}:null;
-        label.Effect=contrast;
-        foreach(var c in captions)c.Effect=contrast;
+        if(recolor){
+            var contrast=alpha<55?new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=4,ShadowDepth=1,Opacity=.95}:null;
+            contrast?.Freeze();
+            label.Effect=contrast;
+            void Paint(TextBlock c){c.Foreground=label.Foreground;c.Effect=contrast;}
+            if(notice!=null)Paint(notice);
+            foreach(var card in Cards)if(card.Caption is {} text)Paint(text);
+        }
         menuButton.Content=Glyph("\uE712",14,ink);
         SyncHeader();
     }
@@ -413,48 +419,50 @@ internal sealed partial class TileWindow : Window {
         RenderContents();
     }
     void RenderContents(string[]? mapped=null,string? err=null){
-        CancelSlowRename();HideIconName();
-        ClearInsertion();
-        EndBand(true);
-        var keep=new HashSet<string>(SelectedPaths(),StringComparer.OrdinalIgnoreCase);
-        ResetIconViews();
-        pending.Stop();captions.Clear();Sync();items.Children.Clear();
-        if(cardsDormant){if(IsVisible)Schedule();return;}
-        if(deferredOffset>0){scroll.ScrollToVerticalOffset(deferredOffset);deferredOffset=0;}
+        pending.Stop();Sync();
+        if(DeferCards()){
+            ClearCards(true);
+            if(IsVisible)Schedule();
+            return;
+        }
+        cardsDormant=false;
         var files=mapped??(Tile.Tabs==null?Manager.Paths(Tile,out err):TileFiles.VisiblePage(Tile));
         if(files.Length==0||err!=null){
-            var hint=Caption(err??(Tile.Mapped?"这个目录暂时为空":"将桌面项目拖到这里收纳\n其他目录的文件只添加引用"),12.5);
+            ClearCards(false);
+            var hint=notice=Caption(err??(Tile.Mapped?"这个目录暂时为空":"将桌面项目拖到这里收纳\n其他目录的文件只添加引用"),12.5);
             hint.TextAlignment=TextAlignment.Center;
             hint.SetBinding(WidthProperty,new System.Windows.Data.Binding("ActualWidth"){Source=items});
             items.Children.Add(hint.Gap(22,12));
+            pivot=null;
+        }else{
+            var ordered=mapped??DisplayOrder(files,Tile.Sort,Tile.Mapped?Tile.MappedOrder:null).Take(500).ToArray();
+            UpdateCards(ordered,files.Length>500);
         }
-        double size=Profile.FollowDesktopSize?Manager.DesktopIconPixels/VisualTreeHelper.GetDpi(this).DpiScaleX:Profile.IconSize;
-        var ordered=mapped??DisplayOrder(files,Tile.Sort,Tile.Mapped?Tile.MappedOrder:null);
-        foreach(var path in ordered.Take(500)){
-            var card=Entry(path,Files.Title(path),size);
-            card.Mark(keep.Contains(path));items.Children.Add(card);
-        }
-        if(pivot!=null&&!Cards.Any(c=>c.Path==pivot))pivot=null;
-        if(files.Length>500)items.Children.Add(Caption("当前显示前 500 项，请通过设置中心查找。",12));
-        QueueIconUpdate();
+        if(deferredOffset>0){scroll.ScrollToVerticalOffset(deferredOffset);deferredOffset=0;}
         if(IsVisible)Schedule();
     }
     TextBlock Caption(string s,double size){
-        var text=Txt(s,size,ink);text.Effect=label.Effect;captions.Add(text);return text;
+        var text=Txt(s,size,ink);text.Effect=label.Effect;return text;
     }
     IconCard Entry(string path,string name,double size){
-        var icon=new Grid{Height=size+2,Width=size+4};
-        var text=Caption(name,12);IconLabel.Format(text);
-        var entry=new IconCard(path,Stack(icon,text.Gap(2)),5);
-        var image=new Image{Width=size,Height=size,Stretch=Stretch.Uniform,SnapsToDevicePixels=true};
-        RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
-        iconViews.Add((entry,image));
-        icon.Children.Add(image);
-        entry.Width=Math.Max(74,size+(Profile.FollowDesktopSize?20:30));entry.Margin=new(1,3,1,3);
-        IconLabel.BindToolTip(entry,text);
-        Manager.BindDrag(entry,image,this);
+        var entry=new IconCard(path,name);
+        SizeCard(entry,size);
+        IconLabel.BindToolTip(entry);
+        Manager.BindDrag(entry,entry.Image,this);
         ShellMenu.Bind(entry,this,()=>SelectionFor(entry));
         return entry;
+    }
+    // Keep native actions and automation names available even before a row
+    // is rendered. Only construct the heavy visual subtree on first use.
+    void PrepareCard(IconCard card){
+        if(card.Caption!=null)return;
+        var image=card.Image;
+        var icon=new Grid{Height=image.Height+2,Width=image.Width+4};
+        RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
+        icon.Children.Add(image);
+        var text=card.Caption=Caption(card.DisplayName,12);
+        IconLabel.Format(text);
+        card.Child=Stack(icon,text.Gap(2));
     }
     internal void WithMenu(Action action){
         pending.Stop();menu=true;

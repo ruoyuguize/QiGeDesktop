@@ -2,10 +2,10 @@ namespace QiGe;
 
 internal sealed partial class Settings : Window {
 #if QIGE_INSTALLED
-    const string VersionLabel="0.6.6";
+    const string VersionLabel="0.6.7";
     const string SettingsTitle="栖格桌面  /  设置中心";
 #elif QIGE_VIRTUAL
-    const string VersionLabel="0.6.6 测试版";
+    const string VersionLabel="0.6.7 测试版";
     const string SettingsTitle="栖格桌面 "+VersionLabel+"  /  设置中心";
 #else
     const string VersionLabel="0.5.15";
@@ -245,13 +245,13 @@ internal sealed partial class Settings : Window {
         ActionRow("应用快捷方式","选择已安装的应用，在桌面上创建快捷方式。",Btn("新建快捷方式…",()=>m.NewShortcut(this)));
 #if QIGE_VIRTUAL
         ToggleRow("隐藏快捷方式小箭头","整理时隐藏桌面和格内的快捷方式箭头。其他文件夹保持原样。",C.ArrowsOff,on=>{
-            C.ArrowsOff=on;Apply();if(!m.Preview)m.UpdateVirtualView();
+            C.ArrowsOff=on;ApplyIcons();if(!m.Preview)m.UpdateVirtualView();
         });
         ToggleRow("Win + D 后恢复中文输入焦点","只在回到同一应用窗口且焦点为空时尝试恢复，不切换输入法。",C.RestoreChineseFocus,on=>{
             C.RestoreChineseFocus=on;m.ResetInputFocus();m.Changed();
         });
 #else
-        ToggleRow("隐藏快捷方式小箭头","只影响格子内的图标。系统桌面和资源管理器保持原样。",C.ArrowsOff,on=>{C.ArrowsOff=on;Apply();});
+        ToggleRow("隐藏快捷方式小箭头","只影响格子内的图标。系统桌面和资源管理器保持原样。",C.ArrowsOff,on=>{C.ArrowsOff=on;ApplyIcons();});
 #endif
 #if QIGE_VIRTUAL
         ToggleRow("新项目自动分类","个人桌面新建的项目会按规则分组，原路径保持不变。公共桌面项请手动拖入。",C.SortNewDesktop,on=>{C.SortNewDesktop=on;C.AutoSort=on;m.Changed();});
@@ -259,7 +259,7 @@ internal sealed partial class Settings : Window {
         ToggleRow("新项目自动分类","自动将新建的个人桌面项目移入收纳目录。公共桌面项请手动拖入。",C.SortNewDesktop,on=>{C.SortNewDesktop=on;C.AutoSort=on;m.Changed();});
 #endif
         ActionRow("图标尺寸","默认跟随系统桌面，拖放时不修改文件内容。",Choice(new[]{"跟随桌面","小","中","大"},C.FollowDesktopSize?0:C.IconSize<30?1:C.IconSize>39?3:2,i=>{
-            C.FollowDesktopSize=i==0;if(i>0)C.IconSize=new[]{26,34,44}[i-1];Apply();
+            C.FollowDesktopSize=i==0;if(i>0)C.IconSize=new[]{26,34,44}[i-1];ApplyIcons();
         }));
         Section("格子列表");
         foreach(var t in C.Tiles){
@@ -275,7 +275,7 @@ internal sealed partial class Settings : Window {
             ActionRow(t.Title,sub,ops);
         }
     }
-    void Apply(){m.Changed();foreach(var w in m.Windows)w.Refresh();}
+    void ApplyIcons(){m.Changed();foreach(var w in m.Windows)w.IconOptionsChanged();}
     void Appearance(){
         Tile? target=styling;
         var selector=Choice(new[]{"全部格子"}.Concat(C.Tiles.Select(t=>t.Title)).ToArray(),

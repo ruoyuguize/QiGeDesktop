@@ -700,6 +700,7 @@ internal static class Checks {
                 "修饰键多选不会误触双击打开");
             manager.LoadTestMetrics();
             IconResourceChecks.Run(Expect);
+            await TileWindow.CheckCardRefresh(work,Expect);
             var standalone=new Tile{Title="文件测试",Width=310,Height=190,Auto=false,Paths=new(){fn}};
             var real=new TileWindow(standalone,manager.Config,manager,staged:true);
             real.Show();real.Place();await Task.Delay(120);

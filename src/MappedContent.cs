@@ -11,13 +11,50 @@ internal sealed record MappedContent(string Folder,int Sort,string[]? Order) {
         // Sorting must precede the 500-card limit; the extra item signals overflow.
         var entries=Platform.Entries(new DirectoryInfo(Folder),false,token)
             .Where(f=>!Profile.Eq(f.Name,"desktop.ini"));
-        IEnumerable<string> files;
-        if(Sort==3){
-            files=entries.OrderByDescending(f=>f.LastWriteTimeUtc).Select(f=>f.FullName);
-        }else{
-            files=TileWindow.DisplayOrder(entries.Select(f=>f.FullName),Sort,Order);
+        return OrderPage(entries);
+    }
+    internal string[] OrderPage(IEnumerable<FileSystemInfo> entries){
+        if(Sort==1)return FirstPage(entries,f=>Files.Title(f.FullName),StringComparer.CurrentCultureIgnoreCase);
+        if(Sort==2)return FirstPage(entries,f=>(Path.GetExtension(f.FullName),Files.Title(f.FullName)));
+        if(Sort==3)return FirstPage(entries,f=>-f.LastWriteTimeUtc.Ticks);
+        if(Sort!=0||Order is not {Length:>0} names)
+            return entries.Take(Page).Select(f=>f.FullName).ToArray();
+        var rank=TileWindow.ManualRanks(names);
+        return FirstPage(entries,f=>rank.TryGetValue(f.Name,out var i)?i:int.MaxValue);
+    }
+
+    const int Page=501;
+    // Stable top-k. Keep at most one page of paths and keys, even for a
+    // directory with hundreds of thousands of entries. Enumeration order
+    // breaks ties just like OrderBy (e.g. equal timestamps / unranked names).
+    static string[] FirstPage<T>(IEnumerable<FileSystemInfo> entries,Func<FileSystemInfo,T> key,IComparer<T>? comparer=null){
+        var compare=comparer??Comparer<T>.Default;
+        var order=Comparer<(T Key,long Sequence,string Path)>.Create((a,b)=>{
+            int result=compare.Compare(a.Key,b.Key);
+            return result!=0?result:a.Sequence.CompareTo(b.Sequence);
+        });
+        var best=new List<(T Key,long Sequence,string Path)>();
+        long index=0;
+        foreach(var file in entries){
+            var next=(key(file),index++,file.FullName);
+            if(best.Count<Page){best.Add(next);continue;}
+            if(index==Page+1){
+                // Descending order is a valid max heap. Small folders skip
+                // this step and only run the final stable sort below.
+                best.Sort(order);best.Reverse();
+            }
+            if(order.Compare(next,best[0])>=0)continue;
+            int at=0;
+            while(2*at+1<Page){
+                int child=2*at+1;
+                if(child+1<Page&&order.Compare(best[child],best[child+1])<0)child++;
+                if(order.Compare(next,best[child])>=0)break;
+                best[at]=best[child];at=child;
+            }
+            best[at]=next;
         }
-        return files.Take(501).ToArray();
+        best.Sort(order);
+        return best.Select(item=>item.Path).ToArray();
     }
 }
 
@@ -57,7 +94,7 @@ internal sealed partial class TileWindow {
         cardsDormant=folderStale=false;
         Sync();
         if(items.Children.Count==0){
-            var hint=Caption("正在读取文件夹…",12.5);
+            var hint=notice=Caption("正在读取文件夹…",12.5);
             items.Children.Add(hint.Gap(22,12));
         }
         _=ReadFolder(new(this),snapshot,request);

@@ -104,7 +104,7 @@ internal sealed partial class TileWindow {
         catch(Exception ex){WithMenu(()=>Warn(ex.Message));return;}
         var session=itemEdit=new EditSession(card,draft);
         var input=session.Input;
-        card.BringIntoView();UpdateLayout();
+        PrepareCard(card);card.BringIntoView();UpdateLayout();
         if(IconLabel.CaptionOf(card) is {} caption)caption.Opacity=0;
         ToolTipService.SetIsEnabled(card,false);
         frame.Children.Add(session.Panel);
@@ -159,11 +159,17 @@ internal sealed partial class TileWindow {
         if(IsVisible&&Cards.FirstOrDefault(c=>Profile.Eq(c.Path,next)) is {} result){
             SelectOnly(result);
             if(refocus&&IsActive){
-                result.Focus();result.BringIntoView();UpdateLayout();RevealIconName(result);
+                FocusItem(result);
             }
         }
         Schedule();
         return true;
+    }
+
+    void FocusItem(IconCard card){
+        // Home / End can jump beyond every previously displayed row.
+        PrepareCard(card);
+        card.Focus();card.BringIntoView();UpdateLayout();RevealIconName(card);
     }
 
     bool HandleItemKey(KeyEventArgs e){
@@ -199,7 +205,7 @@ internal sealed partial class TileWindow {
         };
         var next=cards[Platform.Clamp(target,0,cards.Length-1)];
         if(mods==ModifierKeys.Shift)PressIcon(next,mods);else SelectOnly(next);
-        next.Focus();next.BringIntoView();UpdateLayout();RevealIconName(next);
+        FocusItem(next);
         return e.Handled=true;
     }
 }

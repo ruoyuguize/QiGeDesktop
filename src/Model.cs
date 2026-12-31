@@ -286,7 +286,7 @@ internal static class Store {
     }
 }
 
-internal static class Files {
+internal static partial class Files {
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> ShellNames=new(StringComparer.OrdinalIgnoreCase);
     internal static string[] Roots()=>new[]{Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)}
         .Where(s=>Directory.Exists(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -341,9 +341,9 @@ internal static class Files {
         internal readonly int Pixels;
         internal readonly bool Overlay;
         internal IconEntry(int pixels,bool overlay){Pixels=pixels;Overlay=overlay;}
-        internal Task<ImageSource?>? Pending;
+        internal IconRequest? Pending;
         internal Picture? Source;
-        internal bool Invalid;
+        internal volatile bool Invalid;
     }
     sealed class Picture {
         internal (nint List,int Index,int Pixels) Key;
@@ -353,62 +353,13 @@ internal static class Files {
     static readonly Dictionary<string,Dictionary<(int Pixels,bool Overlay),IconEntry>> Icons=new(StringComparer.OrdinalIgnoreCase);
     static int variants;
     static readonly Dictionary<(nint List,int Index,int Pixels),Picture> Pictures=new();
-    static readonly SemaphoreSlim Slots=new(3);
-    internal static void ReleaseIcon(Image image){
-        // A queued shell result must not repopulate an off-screen image.
-        image.Tag=null;
-        image.Source=null;
-    }
-    internal static void FillIcon(Image image,string path,UIElement fallback)=>FillIcon(image,path,fallback,48);
-    internal static void FillIcon(Image image,string path,UIElement? fallback,int pixels,bool linkOverlay=false){
-        var task=IconAsync(path,pixels,linkOverlay);
-        image.Tag=null;
-        if(task.Status!=TaskStatus.RanToCompletion){
-            // A slow shell extension must not pin an entire discarded tile through its visual tree.
-            image.Tag=task;
-            FillLater(task,new(image),fallback==null?null:new WeakReference<UIElement>(fallback));return;
-        }
-        if(task.Result is {} bitmap){image.Source=bitmap;if(fallback!=null)fallback.Visibility=Visibility.Hidden;}
-    }
-    static async void FillLater(Task<ImageSource?> task,WeakReference<Image> target,WeakReference<UIElement>? placeholder){
-        var bitmap=await task;
-        if(target.TryGetTarget(out var image)&&ReferenceEquals(image.Tag,task)){
-            image.Tag=null;
-            if(bitmap==null)return;
-            image.Source=bitmap;
-            if(placeholder!=null&&placeholder.TryGetTarget(out var fallback))fallback.Visibility=Visibility.Hidden;
-        }
-    }
-    // Share the same request for a path and physical pixel size. Once the last
-    // visual releases a bitmap both cache levels allow its pixels to be collected.
-    internal static Task<ImageSource?> IconAsync(string path)=>IconAsync(path,48);
-    internal static Task<ImageSource?> IconAsync(string path,int pixels,bool linkOverlay=false){
-        pixels=Platform.Clamp(pixels,16,256);
-        var key=(Pixels:pixels,Overlay:linkOverlay&&Shortcut(path));
-        lock(Pictures){
-            if(Icons.TryGetValue(path,out var sizes)&&sizes.TryGetValue(key,out var entry)){
-                if(entry.Pending!=null)return entry.Pending;
-                if(entry.Source?.Bitmap is {} cached&&cached.TryGetTarget(out var bitmap))
-                    return Task.FromResult<ImageSource?>(bitmap);
-            }else{
-                if(variants>=1024){
-                    var oldest=Icons.First();
-                    variants-=oldest.Value.Count;Icons.Remove(oldest.Key);
-                }
-                if(!Icons.TryGetValue(path,out sizes))Icons[path]=sizes=new();
-                sizes[key]=entry=new(pixels,key.Overlay);variants++;
-            }
-            var task=LoadIcon(path,entry);
-            if(!task.IsCompleted)entry.Pending=task;
-            return task;
-        }
-    }
     internal static void InvalidateIcon(string path){
         lock(Pictures){
             if(!Icons.Remove(path,out var sizes))return;
             variants-=sizes.Count;
             foreach(var entry in sizes.Values){
                 entry.Invalid=true;
+                if(entry.Pending is {} pending)RemoveWaiting(pending);
                 if(entry.Source is not {} source)continue;
                 source.Bitmap=null;source.Decode=null;
                 if(Pictures.TryGetValue(source.Key,out var cached)&&cached==source)Pictures.Remove(source.Key);
@@ -434,18 +385,6 @@ internal static class Files {
             });
             return source.Task;
         }
-    }
-    static async Task<ImageSource?> LoadIcon(string path,IconEntry entry){
-        // Only FillLater needs the UI dispatcher. Releasing a work slot must
-        // never wait for a busy resize or drag operation on the desktop.
-        await Slots.WaitAsync().ConfigureAwait(false);
-        try{
-            lock(Pictures)if(entry.Invalid)return null;
-            if(!Shortcut(path))return await Task.Run(()=>ReadIcon(path,entry)).ConfigureAwait(false);
-            return await ShellWorkers.Read(path,entry).ConfigureAwait(false);
-        }
-        catch(Exception){return null;}
-        finally{lock(Pictures)entry.Pending=null;Slots.Release();}
     }
     static BitmapSource? DirectIcon(string path,int pixels){
         SystemIcon(path,out var info,ShIcon);

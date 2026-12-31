@@ -19,10 +19,14 @@ internal sealed partial class TileWindow {
     DispatcherTimer? scrollDrag;
     double scrollStep;
 
-    internal static IEnumerable<string> DisplayOrder(IEnumerable<string> files,int sort,string[]? order){
-        if(sort!=0||order is not {Length:>0} names)return Files.Sorted(files,sort);
+    internal static Dictionary<string,int> ManualRanks(string[] names){
         var rank=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
         for(int i=0;i<names.Length;i++)rank[names[i]]=i;
+        return rank;
+    }
+    internal static IEnumerable<string> DisplayOrder(IEnumerable<string> files,int sort,string[]? order){
+        if(sort!=0||order is not {Length:>0} names)return Files.Sorted(files,sort);
+        var rank=ManualRanks(names);
         return files.OrderBy(p=>rank.TryGetValue(Path.GetFileName(p),out var i)?i:int.MaxValue);
     }
     void BindInsertion(Canvas overlay){
@@ -143,19 +147,11 @@ internal sealed partial class TileWindow {
         }
         Tile.Sort=0;
         // Keep image sources, selection, scroll offset and all other windows intact.
-        var movedViews=iconViews.Where(v=>selected.Contains(v.Card.Path)).ToArray();
-        iconViews.RemoveAll(v=>selected.Contains(v.Card.Path));
-        iconViews.InsertRange(at,movedViews);
         foreach(var card in moving)items.Children.Remove(card);
         foreach(var card in moving)items.Children.Insert(at++,card);
         // A drag across the viewport boundary can change which images are
         // needed even though the scroll offset and number of items are unchanged.
-        if(loadedIcons.End-loadedIcons.Start<iconViews.Count){
-            for(int i=0;i<iconViews.Count;i++)
-                if(i<loadedIcons.Start||i>=loadedIcons.End)Files.ReleaseIcon(iconViews[i].Image);
-            loadedIcons=default;
-            QueueIconUpdate();
-        }
+        CardsMoved();
         Manager.Changed();
         return true;
     }

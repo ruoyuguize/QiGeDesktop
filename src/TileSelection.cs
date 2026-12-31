@@ -3,10 +3,14 @@ namespace QiGe;
 // Hover and persistent selection share a single fill, including when both apply.
 internal sealed class IconCard:Border {
     internal readonly string Path;
+    internal readonly string DisplayName;
+    internal readonly Image Image=new(){Stretch=Stretch.Uniform,SnapsToDevicePixels=true};
+    internal TextBlock? Caption;
     internal bool Marked {get;private set;}
     static readonly Brush Fill=B("#28FFFFFF");
-    internal IconCard(string path,UIElement content,double padding=0){
-        Path=path;Child=content;Padding=new(padding);CornerRadius=new(7);
+    internal IconCard(string path,string name){
+        Path=path;DisplayName=name;
+        Padding=new(5);Margin=new(1,3,1,3);CornerRadius=new(7);
         Background=Brushes.Transparent;Focusable=true;FocusVisualStyle=null;
         MouseEnter+=(_,_)=>Background=Fill;
         MouseLeave+=(_,_)=>Paint();

@@ -30,7 +30,7 @@ internal sealed partial class TileWindow {
     internal void CheckIconLifetime(Action<bool,string> expect){
         expect(cardsDormant&&!Cards.Any(),"初始收起的格子延迟创建图标控件");
         Fold(false);
-        var (card,image)=iconViews.Single();
+        var card=Cards.Single();var image=card.Image;
         expect(card.Path==Native.Exe&&image.Source==null&&image.Tag==null,
             "展开时恢复分组，未显示窗口不触发图标解码");
         image.Source=new DrawingImage();
@@ -40,7 +40,7 @@ internal sealed partial class TileWindow {
         expect(Cards.Single()==card,"短暂折叠保留已构建的控件");
         ReleaseIdleCards();
         expect(image.Source==null&&image.Tag==null&&cardsDormant&&!Cards.Any()&&
-            iconViews.Count==0&&captions.Count==0&&Tile.Paths.Single()==Native.Exe,
+            CardCount==0&&notice==null&&Tile.Paths.Single()==Native.Exe,
             "长时间收起解除图像与异步请求，清理控件但保留原路径");
         Fold(false);
         var restored=Cards.Single();

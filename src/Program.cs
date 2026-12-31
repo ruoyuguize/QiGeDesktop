@@ -342,7 +342,7 @@ internal sealed partial class Manager: IDisposable {
             if(result is not {} metrics||expected!=host||Paused||Hidden||quitting||DesktopBusy||!Config.FollowDesktopSize)return;
             bool resized=DesktopIconPixels!=metrics.Pixels;
             DesktopLayout=metrics;
-            if(resized)foreach(var w in Windows)w.Refresh();
+            if(resized)foreach(var w in Windows)w.IconOptionsChanged();
         }finally{readingMetrics=false;}
     }
     internal void ShowSettings(int page=0,Tile? tile=null){
@@ -425,6 +425,8 @@ internal sealed partial class Manager: IDisposable {
     }
     void RefreshDirectory(string path,bool desktop){
         if(quitting||Paused)return;
+        // A watcher overflow or a reconnect can miss in-place shortcut edits.
+        Files.InvalidateDirectory(path);
         foreach(var t in Config.Tiles){
             if(t.Mapped?Profile.Eq(t.Folder,path):t.Paths.Any(p=>Platform.Absolute(p)&&Profile.Eq(Path.GetDirectoryName(p)??"",path)))
                 folderChanges.Add(t);

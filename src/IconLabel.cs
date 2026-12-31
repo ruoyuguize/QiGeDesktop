@@ -1,6 +1,7 @@
 namespace QiGe;
 
 internal static class IconLabel {
+    internal const int TwoLines=33;
     // A tile's WrapPanel reserves the same space for short and long names.
     internal static void Format(TextBlock label){
         label.TextWrapping=TextWrapping.Wrap;
@@ -9,7 +10,7 @@ internal static class IconLabel {
         label.LineStackingStrategy=LineStackingStrategy.BlockLineHeight;
         label.FontSize=12;
         label.LineHeight=16;
-        label.Height=label.MaxHeight=33;
+        label.Height=label.MaxHeight=TwoLines;
     }
     internal static TextBlock? Expanded(TextBlock caption){
         if(caption.ActualWidth<=0||caption.ActualHeight<=0)return null;
@@ -24,13 +25,12 @@ internal static class IconLabel {
         text.Measure(new Size(caption.ActualWidth,double.PositiveInfinity));
         return text.DesiredSize.Height>caption.ActualHeight+.5?text:null;
     }
-    internal static void BindToolTip(IconCard item,TextBlock caption){
+    internal static void BindToolTip(IconCard item){
         item.ToolTip=item.Path;
-        System.Windows.Automation.AutomationProperties.SetName(item,caption.Text);
+        System.Windows.Automation.AutomationProperties.SetName(item,item.DisplayName);
         item.ToolTipOpening+=(sender,_)=>PrepareTip((IconCard)sender);
     }
-    internal static TextBlock? CaptionOf(IconCard item)=>
-        (item.Child as Panel)?.Children.OfType<TextBlock>().FirstOrDefault();
+    internal static TextBlock? CaptionOf(IconCard item)=>item.Caption;
     // Build rich tips only for items the user actually hovers over.
     internal static void PrepareTip(IconCard item){
         if(item.ToolTip is ToolTip||

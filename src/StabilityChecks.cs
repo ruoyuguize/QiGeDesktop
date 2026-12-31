@@ -229,7 +229,7 @@ internal sealed partial class TileWindow {
         Fold(true);
         ReleaseIdleCards();
         await Task.Delay(60);
-        expect(folderRequest==null&&folderStale&&cardsDormant&&!Cards.Any()&&iconViews.Count==0,
+        expect(folderRequest==null&&folderStale&&cardsDormant&&!Cards.Any()&&CardCount==0,
             "扫描中折叠后可以释放卡片，迟到结果不重建隐藏控件");
         Fold(false);
         expect(!folderStale&&Cards.Count()==3,"映射格重新展开可读取最新内容");

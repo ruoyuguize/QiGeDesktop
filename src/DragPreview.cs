@@ -32,6 +32,7 @@ internal sealed class DragPreview : Window {
             art.Children.Add(badge);
         }
         Content=art;
+        Closed+=(_,_)=>Files.ReleaseIcon(icon);
         hwnd=new WindowInteropHelper(this).EnsureHandle();
         DpiChanged+=(_,e)=>{
             icon.Width=icon.Height=pixels/e.NewDpi.DpiScaleX;

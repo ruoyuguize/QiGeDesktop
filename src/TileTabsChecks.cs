@@ -74,11 +74,11 @@ internal sealed partial class TileWindow {
         var old=Cards.First();SelectOnly(old);
         MoveTabItems(SelectedPaths(),0);
         expect(Shown().SequenceEqual(paths.Take(3))&&!Cards.Contains(old)&&!SelectedPaths().Any()&&
-            iconViews.Select(v=>v.Card).SequenceEqual(Cards),
+            CardCount==3&&CardAt(2).Path==paths[2],
             "跨页拖动切换到目标页，清除旧选择并重新绑定可见图标");
         Tile.Sort=1;
         expect(Reorder(new[]{paths[2]},new TileSlot(paths[0],false))&&Tile.Sort==0&&
-            Shown().SequenceEqual(new[]{paths[2],paths[0],paths[1]})&&iconViews.Select(v=>v.Card).SequenceEqual(Cards),
+            Shown().SequenceEqual(new[]{paths[2],paths[0],paths[1]})&&CardCount==3&&CardAt(0).Path==paths[2],
             "当前页转手动排序时同步卡片顺序与图标视口");
         CycleTab(false);
         expect(Shown().Single()==paths[3]&&Tile.Paths.Count==4,

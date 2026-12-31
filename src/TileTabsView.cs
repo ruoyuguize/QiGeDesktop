@@ -99,6 +99,9 @@ internal sealed partial class TileWindow {
     void TabChanged(){
         ClearIcons();ResetIconScroll();
         if(IsKeyboardFocusWithin)surface.Focus();
+        // A moved path may also occur on the destination page. Never carry
+        // the old page's drag state, focus or outstanding reads across tabs.
+        ClearCards(false);
         Refresh();Manager.Changed();
     }
     void CycleTab(bool backwards){
