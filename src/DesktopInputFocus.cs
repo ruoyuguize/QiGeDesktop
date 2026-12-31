@@ -24,6 +24,7 @@ internal sealed class DesktopInputFocus {
     bool showing;
     long sampled;
     int generation;
+    Thread? recovery;
     readonly DispatcherTimer settle;
     internal DesktopInputFocus(){settle=Timer(170,Restore);}
 
@@ -81,12 +82,12 @@ internal sealed class DesktopInputFocus {
     void Restore(){
         var target=last;
         Reset();
-        if(target.Edit==0||!Idle(target.Thread,target.Window,out var info)||
+        if(target.Edit==0||recovery?.IsAlive==true||!Idle(target.Thread,target.Window,out var info)||
            !Lost(target.Window,GetForegroundWindow(),info.Focus,SameTarget(target),Pressed()))return;
         int version=generation;
         // The worker has no windows. Keep the association local to a single
         // synchronous focus operation and never activate a background window.
-        new Thread(()=>{
+        recovery=new Thread(()=>{
             PeekMessage(out _,0,0,0,0);
             var self=GetCurrentThreadId();
             if(Volatile.Read(ref generation)!=version||!SameTarget(target)||
@@ -97,6 +98,7 @@ internal sealed class DesktopInputFocus {
                 if(Volatile.Read(ref generation)==version&&GetForegroundWindow()==target.Window&&
                    GetFocus()==0&&SameTarget(target)&&!Pressed())SetFocus(target.Edit);
             }finally{AttachThreadInput(self,target.Thread,false);}
-        }){Name="栖格输入焦点恢复",IsBackground=true}.Start();
+        }){Name="栖格输入焦点恢复",IsBackground=true};
+        recovery.Start();
     }
 }

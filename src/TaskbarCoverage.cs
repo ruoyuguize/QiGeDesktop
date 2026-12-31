@@ -13,8 +13,9 @@ internal sealed partial class TaskbarScene {
     bool zoomed;
     // Cheap change detection between normal refreshes. Do not watch input,
     // read window titles or run UI Automation on the fast path.
-    internal bool ForegroundChanged(){
+    internal bool ForegroundChanged(out bool activated){
         var h=GetForegroundWindow();
+        activated=h!=foreground;
         Native.RectI rect=default;
         if(h!=0)Native.GetWindowRect(h,out rect);
         bool max=h!=0&&IsZoomed(h);

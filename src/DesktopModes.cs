@@ -59,7 +59,8 @@ internal sealed partial class Manager {
         UpdateVirtualView();
 #endif
         if(!Paused){
-            StopWatch();Watch();
+            Watch();
+            foreach(var watcher in watchers.Values)watcher.RetryNow();
             RefreshDesktopContents();
             SyncWorkAreas();Layer();
         }

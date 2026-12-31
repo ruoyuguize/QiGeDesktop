@@ -19,9 +19,8 @@ internal sealed partial class TileWindow {
     DispatcherTimer? scrollDrag;
     double scrollStep;
 
-    IEnumerable<string> DisplayOrder(string[] files){
-        if(!Tile.Mapped||Tile.Sort!=0||Tile.MappedOrder is not {Length:>0} names)
-            return Files.Sorted(files,Tile.Sort);
+    internal static IEnumerable<string> DisplayOrder(IEnumerable<string> files,int sort,string[]? order){
+        if(sort!=0||order is not {Length:>0} names)return Files.Sorted(files,sort);
         var rank=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
         for(int i=0;i<names.Length;i++)rank[names[i]]=i;
         return files.OrderBy(p=>rank.TryGetValue(Path.GetFileName(p),out var i)?i:int.MaxValue);

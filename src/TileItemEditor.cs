@@ -152,7 +152,10 @@ internal sealed partial class TileWindow {
         IconLabel.CaptionOf(edit.Card)?.ClearValue(OpacityProperty);
         bool rebuild=refreshAfterEdit||next!=edit.Card.Path;
         refreshAfterEdit=false;
-        if(rebuild)Refresh();
+        if(rebuild){
+            if(Tile.Mapped&&next!=edit.Card.Path)ShowMappedRename(edit.Card.Path,next);
+            else Refresh();
+        }
         if(IsVisible&&Cards.FirstOrDefault(c=>Profile.Eq(c.Path,next)) is {} result){
             SelectOnly(result);
             if(refocus&&IsActive){

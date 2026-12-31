@@ -555,6 +555,7 @@ internal static class Checks {
             TileAlignment.Checks(Expect);
             TaskbarChecks.Configuration(work,Expect);
             AudioChecks.Run(Expect);
+            await StabilityChecks.Run(work,Expect);
             Expect(Program.CommandSignal("--clean")==@"Local\QiGe.Desktop.Clean"&&
                    Program.CommandSignal("--toggle-organize")==@"Local\QiGe.Desktop.ToggleOrganize"&&
                    Program.CommandSignal("--settings")==@"Local\QiGe.Desktop.OpenSettings"&&

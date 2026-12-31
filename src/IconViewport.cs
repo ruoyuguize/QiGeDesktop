@@ -92,7 +92,7 @@ internal sealed partial class TileWindow {
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
             iconUpdateQueued=false;
             if(closed||!surface.IsVisible||Tile.Folded)return;
-            if(cardsDormant){
+            if(cardsDormant||folderStale){
                 Refresh();
                 return;
             }

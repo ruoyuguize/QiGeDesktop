@@ -1,5 +1,5 @@
 #ifdef DisplayHash
-#define Payload "..\.build\virtual065\app"
+#define Payload "..\.build\virtual066\app"
 #else
 #define Payload "..\.build\compact\栖格桌面"
 #endif

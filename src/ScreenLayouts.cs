@@ -147,7 +147,11 @@ internal sealed class ScreenLayoutBook {
         return changed;
     }
     internal static ScreenLayoutBook Read(string path){
-        var book=JsonSerializer.Deserialize<ScreenLayoutBook>(File.ReadAllText(path),Store.Json);
+        using var json=JsonDocument.Parse(File.ReadAllText(path));
+        if(json.RootElement.ValueKind!=JsonValueKind.Object||
+           !json.RootElement.TryGetProperty(nameof(Layouts),out var records)||records.ValueKind!=JsonValueKind.Array)
+            throw new InvalidDataException("缺少多屏布局列表。");
+        var book=json.Deserialize<ScreenLayoutBook>(Store.Json);
         if(book==null||book.Layouts==null||book.Layouts.Count>Limit||book.Layouts.Any(item=>item==null||!item.Valid()))
             throw new InvalidDataException("多屏布局记录不完整。");
         return book;
@@ -156,7 +160,7 @@ internal sealed class ScreenLayoutBook {
         foreach(var source in new[]{path,path+".bak"}){
             if(!File.Exists(source))continue;
             try{return Read(source);}
-            catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException){Store.Log(ex);}
+            catch(Exception ex)when(ex is JsonException or InvalidDataException){Store.Log(ex);}
         }
         return new();
     }
@@ -188,16 +192,30 @@ internal sealed partial class Manager {
     LayoutDisplay[] activeScreens=Array.Empty<LayoutDisplay>();
     long checkDpiAfter;
     bool layoutBookDirty;
+    RetryDelay bookRetry;
     internal bool ScreenLayoutEnabled=>layoutBook?.Enabled??true;
-    internal bool ScreenLayoutPending=>layoutBook?.Enabled==true&&screenDelay.Pending;
+    internal bool WaitingForLayoutBook=>layoutBook==null&&bookRetry.Pending;
+    internal bool ScreenLayoutPending=>WaitingForLayoutBook||layoutBook?.Enabled==true&&screenDelay.Pending;
     internal string ScreenLayoutStatus=>ScreenLayoutPending?"正在等待显示器连接稳定。":
         $"按屏幕组合、位置、分辨率和缩放记忆格子位置与大小。已保存 {layoutBook?.Layouts.Count??0} 组，最多 {ScreenLayoutBook.Limit} 组。";
-    internal bool CanCaptureScreenLayout=>layoutBook?.Enabled!=true||
-        (!screenDelay.Pending&&LayoutDisplay.Matches(activeScreens,Forms.Screen.AllScreens,true));
+    internal bool CanCaptureScreenLayout=>!WaitingForLayoutBook&&(layoutBook?.Enabled!=true||
+        (!screenDelay.Pending&&LayoutDisplay.Matches(activeScreens,Forms.Screen.AllScreens,true)));
     internal void InitializeScreenLayouts(){
         if(Preview)return;
-        layoutBook=ScreenLayoutBook.Load(LayoutBookPath);
-        if(layoutBook.Enabled)ApplyScreenLayout(Forms.Screen.AllScreens);
+        // A locked file can contain a newer monitor arrangement than .bak.
+        // Wait for it without replacing the user's choices with defaults.
+        bool waiting=WaitingForLayoutBook;
+        try{layoutBook=ScreenLayoutBook.Load(LayoutBookPath);}
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException){
+            if(!waiting)Store.Log(e);
+            bookRetry.Fail(Platform.GetTickCount64());
+            return;
+        }
+        bookRetry.Reset();
+        if(waiting){
+            ScreenLayoutChanged();
+            Settings?.RefreshStatus();Settings?.RefreshCounts();
+        }else if(layoutBook.Enabled)ApplyScreenLayout(Forms.Screen.AllScreens);
     }
     internal void SetScreenLayoutEnabled(bool enabled){
         if(Preview||layoutBook==null||enabled==layoutBook.Enabled)return;
@@ -241,11 +259,14 @@ internal sealed partial class Manager {
     }
     internal void RecordScreenLayout(){
         if(Preview||layoutBook==null)return;
-        if(CanCaptureScreenLayout)layoutBookDirty|=layoutBook.Remember(activeScreens,Config.Tiles);
+        if(!dirty&&CanCaptureScreenLayout)layoutBookDirty|=layoutBook.Remember(activeScreens,Config.Tiles);
         if(!layoutBookDirty)return;
-        try{layoutBook.Save(LayoutBookPath);layoutBookDirty=false;}
+        if(!quitting&&!bookRetry.Ready(Platform.GetTickCount64()))return;
+        try{layoutBook.Save(LayoutBookPath);layoutBookDirty=false;bookRetry.Reset();}
         catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){
-            Store.Log(ex);
+            if(!bookRetry.Pending)Store.Log(ex);
+            bookRetry.Fail(Platform.GetTickCount64());
         }
+        Settings?.RefreshStatus();
     }
 }

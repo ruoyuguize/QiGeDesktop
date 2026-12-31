@@ -186,6 +186,13 @@ internal sealed class Profile {
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var t in Tiles){
             t.Id=t.Id.ToLowerInvariant();t.ColorHex=Hex(t.ColorHex);
+            t.Screen??="";
+            // An invalid imported offset must never become Win32 geometry or
+            // make all future multi-monitor snapshots fail validation.
+            t.X=Platform.Clamp(t.X,-131072,131072);
+            t.Y=Platform.Clamp(t.Y,-131072,131072);
+            if(t.ReferenceWorkWidth is <0 or >131072)t.ReferenceWorkWidth=0;
+            if(t.ReferenceWorkHeight is <0 or >131072)t.ReferenceWorkHeight=0;
             if(t.Opacity is int opacity)t.Opacity=Platform.Clamp(opacity,0,100);
             if(t.Radius is int r)t.Radius=Platform.Clamp(r,0,32);
             if(t.TitleSize is int size)t.TitleSize=Platform.Clamp(size,12,20);
@@ -212,6 +219,9 @@ internal static class Store {
     internal static readonly JsonSerializerOptions Json=new(){WriteIndented=true,Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
     public static Profile Read(string path){
         using var json=JsonDocument.Parse(File.ReadAllText(path));
+        if(json.RootElement.ValueKind!=JsonValueKind.Object||
+           !json.RootElement.TryGetProperty(nameof(Profile.Tiles),out var tiles)||tiles.ValueKind!=JsonValueKind.Array)
+            throw new InvalidDataException("缺少格子列表，无法载入布局。");
         var p=json.Deserialize<Profile>(Json)??throw new InvalidDataException();
         if(p.OpenMs==300&&!json.RootElement.TryGetProperty(nameof(Profile.SnapTiles),out _))p.OpenMs=60;
         p.Normalize();return p;
@@ -246,13 +256,30 @@ internal static class Store {
         }finally{if(File.Exists(temp))File.Delete(temp);}
     }
     public static Profile Load(){
-        if(!File.Exists(Config))return File.Exists(Config+".bak")?Read(Config+".bak"):Profile.New();
-        try {return Read(Config);}
-        catch {
-            File.Copy(Config,Config+".damaged-"+DateTime.Now.ToString("yyyyMMdd-HHmmssfff"));
-            if(File.Exists(Config+".bak"))return Read(Config+".bak");
-            throw new InvalidDataException("布局读取失败，请保留损坏文件并从备份恢复。");
-        }
+        var path=Config;
+        var backup=path+".bak";
+        if(File.Exists(path)){
+            try{return Read(path);}
+            // A sharing violation or disconnection is not evidence of corrupt
+            // data. Never replace a locked (possibly newer) profile with .bak.
+            catch(Exception e)when(e is JsonException or InvalidDataException){
+                // Keep the exact timestamp format recognized by the uninstaller.
+                var stamp=DateTime.Now;
+                string copy;
+                do{
+                    copy=path+".damaged-"+stamp.ToString("yyyyMMdd-HHmmssfff",System.Globalization.CultureInfo.InvariantCulture);
+                    stamp=stamp.AddMilliseconds(1);
+                }while(File.Exists(copy));
+                File.Copy(path,copy);
+                if(!File.Exists(backup))
+                    throw new InvalidDataException("布局读取失败，请保留损坏文件并从备份恢复。",e);
+            }
+        }else if(!File.Exists(backup))return Profile.New();
+        // Repair the primary atomically without rotating bad data into .bak
+        // when the next edit, auto-fold or normal shutdown saves the profile.
+        var recovered=Read(backup);
+        WriteText(path,JsonSerializer.Serialize(recovered,Json));
+        return recovered;
     }
     public static void Log(Exception ex){
         try{Directory.CreateDirectory(Dir);File.AppendAllText(Path.Combine(Dir,"error.log"),DateTime.Now+" "+ex+"\n");}catch{}

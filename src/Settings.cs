@@ -2,10 +2,10 @@ namespace QiGe;
 
 internal sealed partial class Settings : Window {
 #if QIGE_INSTALLED
-    const string VersionLabel="0.6.5";
+    const string VersionLabel="0.6.6";
     const string SettingsTitle="栖格桌面  /  设置中心";
 #elif QIGE_VIRTUAL
-    const string VersionLabel="0.6.5 测试版";
+    const string VersionLabel="0.6.6 测试版";
     const string SettingsTitle="栖格桌面 "+VersionLabel+"  /  设置中心";
 #else
     const string VersionLabel="0.5.15";
@@ -108,13 +108,28 @@ internal sealed partial class Settings : Window {
         }
     }
     internal void RefreshStatus(){
-        status.Text=m.Preview?"独立演示":m.Conflict?"等待退出腾讯桌面整理":m.Clean?"纯净壁纸模式":m.Paused?"已暂停":m.Hidden?"格子已隐藏":
+        status.Text=m.Preview?"独立演示":m.WaitingForLayoutBook?"等待读取多屏布局":m.SavePending?"保存失败，自动重试中":m.Conflict?"等待退出腾讯桌面整理":m.Clean?"纯净壁纸模式":m.Paused?"已暂停":m.Hidden?"格子已隐藏":
             "Windows 原生桌面";
-        status.Foreground=B(m.Paused?"#976220":Accent);
+        status.Foreground=B(m.Paused||m.SavePending?"#976220":Accent);
     }
-    internal void Reload()=>Go(page,styling);
-    internal void RefreshCounts(){if(page==0||page==1||page==2)Reload();}
+#if QIGE_VIRTUAL
+    TextBlock? desktopStatus;
+    internal void RefreshDesktopStatus(){
+        if(desktopStatus==null)return;
+        string current=m.VirtualStatus;
+        if(desktopStatus.Text!=current)desktopStatus.Text=current;
+    }
+#endif
+    internal void Reload(){
+        double offset=pane.VerticalOffset;
+        Go(page,styling);
+        if(offset>0)pane.ScrollToVerticalOffset(offset);
+    }
+    internal void RefreshCounts(){if(page==0||page==1)Reload();}
     internal void Go(int idx,Tile? tile=null){
+#if QIGE_VIRTUAL
+        desktopStatus=null;
+#endif
         styling=tile!=null&&C.Tiles.Contains(tile)?tile:null;
         updatePreview=null;taskbarStatus=null;
         search?.Cancel();
@@ -183,7 +198,9 @@ internal sealed partial class Settings : Window {
         };
         Add(banner,21);
 #if QIGE_VIRTUAL
-        ActionRow("原生桌面图标显示状态",m.VirtualStatus,Btn("重新同步",m.ResyncDesktop));
+        desktopStatus=Txt(m.VirtualStatus,12,Muted).Gap(5);
+        Add(Card(Docked(Stack(Txt("原生桌面图标显示状态",14.5,Ink,true),desktopStatus).Gap(right:12),
+            Btn("重新同步",m.ResyncDesktop))),9);
         WallpaperRow();
 #endif
         var counts=Docked(Txt("我的格子   "+C.Tiles.Count,16,Ink,true),Actions(Btn("格子外观",()=>Go(StylePage)),Btn("管理格子",()=>Go(1)),Btn("新建格子",()=>m.Create(false),true)));Add(counts);
@@ -208,7 +225,8 @@ internal sealed partial class Settings : Window {
 #endif
     }
     void Groups(){
-        ToggleRow("多屏布局记忆",m.ScreenLayoutStatus,m.ScreenLayoutEnabled,m.SetScreenLayoutEnabled);
+        if(m.WaitingForLayoutBook)Add(Card(Info("多屏布局记忆","暂时无法读取多屏记录，将自动重试。当前布局会保留。")));
+        else ToggleRow("多屏布局记忆",m.ScreenLayoutStatus,m.ScreenLayoutEnabled,m.SetScreenLayoutEnabled);
         ToggleRow("拖动格子自动对齐","拖动时吸附边缘、中心线和相等间距。缩放时吸附相同高度，按住 Alt 暂停吸附。",C.SnapTiles,on=>{C.SnapTiles=on;m.Changed();});
         var undo=WhenOrganizing("撤销上次整理",m.Undo);
         undo.IsEnabled&=File.Exists(Store.Last);

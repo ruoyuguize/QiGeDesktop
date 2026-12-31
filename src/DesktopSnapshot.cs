@@ -125,6 +125,15 @@ internal static class DesktopSnapshot {
     internal static string[] ReadPaths()=>ReadAll<string>(
         (view,index,roots,_,_)=>ReadPath(view,index,roots),path=>path);
     internal static DesktopGlyph[] Read()=>ReadAll<DesktopGlyph>(ReadItem,glyph=>glyph.Path);
+    // A read-only inspection can coincide with an Explorer sort or a view
+    // update. Discard the incomplete enumeration, never merge two snapshots.
+    // Only use this on a worker or in the separate diagnostic process.
+    internal static T Stable<T>(Func<T> read){
+        for(int attempt=0;;attempt++){
+            try{return read();}
+            catch(InvalidOperationException)when(attempt<2){Thread.Sleep(45*(attempt+1));}
+        }
+    }
     static T[] ReadAll<T>(Func<DesktopView.IFolderView2,int,string[],int,int,T> read,Func<T,string> identity){
         try{
             return DesktopView.WithView(view=>{

@@ -190,7 +190,7 @@ internal static class Native {
         finally {foreach(var p in procs)p.Dispose();}
     }
     static readonly int Session=Process.GetCurrentProcess().SessionId;
-    internal static bool Tencent=>Running("DesktopMgr64")||Running("DesktopMgr");
+    internal static bool Tencent=>SessionApps.Now().Organizer;
     internal static bool Wallpaper=>Running("wallpaper32")||Running("wallpaper64");
     internal static string Exe=>Forms.Application.ExecutablePath;
     internal static void Launch(string args)=>Process.Start(new ProcessStartInfo(Exe,args){ UseShellExecute=false });
@@ -322,12 +322,14 @@ internal static class DesktopView {
         if(view.GetSpacing(out var spacing)!=0)spacing=default;
         return DesktopMetrics.FromShell(size,dpi,spacing.X,spacing.Y,flags);
     }
-    internal static DesktopMetrics ReadMetrics(){
+    internal static DesktopMetrics? TryReadMetrics(){
         try {
             return WithView(v=>{v.GetCurrentFolderFlags(out var flags);return Metrics(v,flags);});
-        }catch(COMException){}catch(InvalidOperationException){}catch(InvalidCastException){}
-        return DesktopMetrics.Default;
+        }catch(Exception e)when(e is COMException or InvalidOperationException or InvalidCastException or InvalidComObjectException){
+            return null;
+        }
     }
+    internal static DesktopMetrics ReadMetrics()=>TryReadMetrics()??DesktopMetrics.Default;
     [StructLayout(LayoutKind.Sequential)]
     internal struct SortColumn { public Guid Format;public uint Id;public int Direction; }
     internal static nint IconList(){

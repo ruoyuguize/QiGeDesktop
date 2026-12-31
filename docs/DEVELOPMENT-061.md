@@ -1,10 +1,18 @@
-# 栖格桌面 0.6.5 开发交接
+# 栖格桌面 0.6.6 开发交接
 
 > [游戏启动链接解析](../src/GameShortcut.cs)只接受明确的启动命令。[Steam 安装检查](../src/SteamInstall.cs)在每次扫描内共用库清单，确认回收前重读。使用 `--verify` 检查模拟库、失效链接及扫描界面。手动验收时用同一游戏安装、卸载和重装后的链接作对照，确认未安装时仍可选择用 Steam 打开。
 
 [项目首页](../README.md) · [使用说明](USAGE-060.md) · [验证与测速](VERIFY-060.md) · [Wallpaper Engine 实机验证](WALLPAPER-061.md)
 
-本版从 `build-virtual.ps1 -Installed` 生成。三个任务栏原生组件沿用旧版。桌面组件更新为 `QiGeIconView65.dll`，避免升级时覆盖 Explorer 已加载的旧文件。
+本版从 `build-virtual.ps1 -Installed` 生成。沿用 0.6.5 的 `QiGeIconView65.dll` 和三个任务栏原生组件。公开下载链接仍指向 0.6.5。
+
+## 0.6.6 的运行边界
+
+- [VirtualIcons](../src/VirtualIcons.cs) 在当前版本获 Explorer 确认前保留原映射。后续修改合并发布，超时后释放并有限重连。纯净模式在后台取完整列表，结果仅在同一模式、同一代请求和同一桌面视图下生效。暂停、退出和切换视图会让旧结果失效。不得创建覆盖桌面的输入层或在恢复时回写系统图标坐标。
+- [FolderWatch](../src/FolderWatch.cs) 合并同路径写入通知，按序处理创建、改名和删除。每次最多处理 96 条，普通队列到 2048 条时预留一批改名空间，溢出后补扫。补扫能恢复当前目录内容，无法重建已丢失的每一步改名。拖动、编辑、原生菜单和删除期间延后刷新。
+- [MappedContent](../src/MappedContent.cs) 只传递目录、排序方式与手动顺序副本。最多同时读取 4 个目录，先排序再取 500 项及一个溢出标记。折叠、隐藏或关闭时取消旧读取。系统正在等待网络 I/O 时，取消要等当前枚举调用返回。
+- [SessionApps](../src/SessionApps.cs) 在一个进程快照中识别同一登录会话的整理和任务栏冲突。启动及显式恢复时重新确认。任务栏单独调节按钮测量频率，全屏和工作区检测继续运行。中文焦点恢复同时最多一个工作线程。
+- [RetryDelay](../src/RetryDelay.cs) 按 1、2、4、8、16、30 秒退避，成功后复位。布局文件暂时被锁时保留原内容。读取到损坏的主布局后必须先验证备份，再重建主文件。开始菜单、系统快捷键和文件位置没有新增迁移步骤。
 
 ## 桌面图标与中文输入
 
@@ -53,10 +61,10 @@
 
 ### 1. 准备源码与运行文件
 
-进入当前 0.6.5 源码中含 `build-virtual.ps1` 的目录。下列各段在同一个 PowerShell 窗口中运行。0.6.5 便携版只用于提供原生组件。
+进入当前 0.6.6 源码中含 `build-virtual.ps1` 的目录。下列各段在同一个 PowerShell 窗口中运行。0.6.5 便携版只用于提供原生组件。
 
 ~~~powershell
-if (!(Test-Path -LiteralPath '.\src\DesktopInputFocus.cs')) { throw '缺少 0.6.5 的输入焦点恢复源码。' }
+if (!(Test-Path -LiteralPath '.\src\StabilityChecks.cs')) { throw '缺少 0.6.6 的稳定性检查源码。' }
 ~~~
 
 `-Sdk` 指向含 `dotnet.exe` 的目录。`-Runtime` 指向已解压、直接含四个原生 DLL 的应用目录。下面先校验发布包再定位该目录。已自行下载时也可在核对 SHA-256 后手动指定这两个变量。
@@ -90,8 +98,8 @@ $runtime = $dll[0].DirectoryName
 
 ~~~powershell
 .\build-virtual.ps1 -Sdk $sdk -Runtime $runtime -Installed -UseReleaseComponent -Checks
-$checkExe = Join-Path $PWD '.build\virtual065\checks\栖格桌面.exe'
-$out = Join-Path $PWD ('.build\verify-064-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$checkExe = Join-Path $PWD '.build\virtual066\checks\栖格桌面.exe'
+$out = Join-Path $PWD ('.build\verify-066-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $p = Start-Process -FilePath $checkExe -ArgumentList @('--verify', ('"' + $out + '"')) -WindowStyle Hidden -Wait -PassThru
 $log = Join-Path $out 'verification.txt'
 Get-Content -LiteralPath $log -Tail 6
@@ -109,12 +117,12 @@ if ($p.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -Pattern '^failures=
 .\build-virtual.ps1 -Sdk $sdk -Runtime $runtime -Installed -UseReleaseComponent
 .\installer\compile.ps1 -VirtualInstalled
 .\tests\installer.ps1 -VirtualInstalled
-$app = Join-Path $PWD '.build\virtual065\app'
+$app = Join-Path $PWD '.build\virtual066\app'
 (Get-Item -LiteralPath "$app\栖格桌面.exe").VersionInfo.FileVersion
-Get-FileHash -LiteralPath '.\dist\栖格桌面-0.6.5-安装程序-x64.exe' -Algorithm SHA256
+Get-FileHash -LiteralPath '.\dist\栖格桌面-0.6.6-安装程序-x64.exe' -Algorithm SHA256
 ~~~
 
-主程序文件版本应为 `0.6.5.0`。便携版取 `$app` 中的全套文件。安装包和对应的 `.sha256` 位于 `dist`。安装测试使用单独的产品标识、模拟桌面和菜单注册项，会在当前账户下临时创建测试开始菜单入口。安装包重新编译后的摘要可能与发布包不同。
+主程序文件版本应为 `0.6.6.0`。便携版取 `$app` 中的全套文件。安装包和对应的 `.sha256` 位于 `dist`。安装测试使用单独的产品标识、模拟桌面和菜单注册项，会在当前账户下临时创建测试开始菜单入口。安装包重新编译后的摘要可能与发布包不同。
 
 ### 4. 修改原生代码时
 
@@ -133,7 +141,7 @@ $runtime = Join-Path $PWD '.build\compact\栖格桌面'
 | 运行方式 | 配置目录与影响 |
 | --- | --- |
 | 安装版、发布便携版、`-Installed` 正常启动 | 共用 `%USERPROFILE%\.QiGeDesktop`。只有安装程序会注册当前用户的桌面右键命令和开始菜单入口。 |
-| 省略 `-Installed` 的虚拟预览版 | 输出在 `dist\0.6.5-virtual\栖格桌面`。沿用 `%USERPROFILE%\.QiGeDesktop-Preview-060`，首次建档优先读取 `.QiGeDesktop-Preview-0517`，无旧预览布局时从正式配置导入或新建。 |
+| 省略 `-Installed` 的虚拟预览版 | 输出在 `dist\0.6.6-virtual\栖格桌面`。沿用 `%USERPROFILE%\.QiGeDesktop-Preview-060`，首次建档优先读取 `.QiGeDesktop-Preview-0517`，无旧预览布局时从正式配置导入或新建。 |
 | `-Checks` 并指定 `--verify` | 使用本次测试的独立目录。测试报告由 `verification.txt` 和截图组成。 |
 
 预览版与正式版共享真实文件和系统桌面，配置隔离只保护偏好。切换程序前先退出当前实例。开发机切换回旧版前先备份整个正式配置目录、桌面和旧收纳目录中的原件。旧版重写布局时可能丢弃新的标签页和外观字段。回退时退出栖格，使用对应版本的程序和升级前配置快照。
@@ -162,7 +170,7 @@ $runtime = Join-Path $PWD '.build\compact\栖格桌面'
 在已登录的交互会话中，可用刚构建的正式版读取同一账户的桌面状态。以下命令不启动整理。报告仅用于本机排障。
 
 ~~~powershell
-$probe = Join-Path $PWD '.build\virtual065\desktop-state.txt'
+$probe = Join-Path $PWD '.build\virtual066\desktop-state.txt'
 [void][IO.Directory]::CreateDirectory((Split-Path -Parent $probe))
 $p = Start-Process -FilePath "$app\栖格桌面.exe" -ArgumentList @('--probe-readonly', ('"' + $probe + '"')) -WindowStyle Hidden -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw '读取失败，请检查报告旁的 .error.txt 文件。' }

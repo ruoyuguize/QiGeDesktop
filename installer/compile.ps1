@@ -3,7 +3,7 @@ param([switch]$InstallCheck,[switch]$VirtualInstalled)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $cache=Join-Path $root '.build'
-$app=Join-Path $cache $(if($VirtualInstalled){'virtual065\app'}else{'compact\栖格桌面'})
+$app=Join-Path $cache $(if($VirtualInstalled){'virtual066\app'}else{'compact\栖格桌面'})
 $project=([xml](Get-Content -LiteralPath "$root\src\QiGe.csproj" -Raw)).Project
 $version=if($VirtualInstalled){$project.Choose.When.PropertyGroup.Version}else{$project.PropertyGroup.Version}
 $payload=@(

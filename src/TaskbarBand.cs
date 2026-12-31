@@ -1,5 +1,19 @@
 namespace QiGe;
 
+// Position and fullscreen checks continue at the controller's fast cadence.
+// Only the expensive UI Automation button measurement can back off.
+internal struct ButtonSampling {
+    long next,activeUntil;
+    internal void Wake(long now){
+        next=now;activeUntil=now+1400;
+    }
+    internal bool Take(long now){
+        if(now<next)return false;
+        next=now+(now<activeUntil?360:1650);
+        return true;
+    }
+}
+
 // One pair of small input-transparent windows per exposed tray. Geometry
 // comes from that tray's actual button group, never from a desktop-wide bar.
 internal sealed class TaskbarBand:IDisposable {
@@ -13,6 +27,8 @@ internal sealed class TaskbarBand:IDisposable {
     int raised,misses;
     double scale;
     bool reading,disposed,drawFailed;
+    ButtonSampling sampling;
+    int geometry;
     internal bool Waiting=>misses>2;
     internal bool Unsupported=>lift.Unsupported;
     internal TaskbarLayoutGuard LayoutGuard=>lift.LayoutGuard;
@@ -59,46 +75,55 @@ internal sealed class TaskbarBand:IDisposable {
         if(style!=null&&!disposed&&Native.GetWindowRect(tray,out var live)&&live.Equals(bar))
             Update(live,style,canLift,coverage,protect,preventRedock,true);
     }
-    internal bool Update(Native.RectI rect,TaskbarStyle next,bool canLift,TaskbarCoverage state,bool protect,bool preventRedock,bool previewOnly=false){
+    internal bool Update(Native.RectI rect,TaskbarStyle next,bool canLift,TaskbarCoverage state,bool protect,bool preventRedock,bool previewOnly=false,bool activated=false){
         if(disposed)return true;
-        if(!rect.Equals(bar)&&(rect.L!=bar.L||rect.W!=bar.W||rect.H!=bar.H||rect.H>=rect.W)){
-            group=null;Hide();misses=0;
+        var dpi=Math.Max(1d,Native.GetDpiForWindow(tray)/96d);
+        if(scale!=dpi||!rect.Equals(bar)&&(rect.L!=bar.L||rect.W!=bar.W||rect.H!=bar.H||rect.H>=rect.W)){
+            group=null;Hide();misses=0;geometry++;
         }
-        bar=rect;coverage=state;scale=Math.Max(1d,Native.GetDpiForWindow(tray)/96d);
+        bar=rect;coverage=state;scale=dpi;
         // A menu can cover the tray's center while Explorer re-docks it.
         // Exposure controls painting only, never the native position.
         bool allow=canLift&&coverage==TaskbarCoverage.Clear&&TaskbarLift.Distance(tray,bar)>=0;
         raised=lift.Set(allow?TaskbarLift.Limit(bar,next.IconLift,scale):0,ref bar,protect,preventRedock);
         if(coverage==TaskbarCoverage.Fullscreen||!TaskbarStrip.Exposed(tray,bar)){
+            if(style!=null)geometry++;
             style=null;misses=0;Hide();
             return true;
         }
+        bool resumed=style==null;
         style=next;
         if(!next.Line||next.LineOpacity==0){
-            Hide();misses=0;return true;
+            group=null;Hide();misses=0;return true;
         }
         if(group.HasValue)Paint();
-        if(!reading&&(!previewOnly||!group.HasValue))ReadAsync();
+        long now=Platform.GetTickCount64();
+        if(activated||resumed||group==null&&misses==0)sampling.Wake(now);
+        if(!reading&&(!previewOnly||!group.HasValue)&&sampling.Take(now))ReadAsync();
         return !drawFailed;
     }
     async void ReadAsync(){
         reading=true;
         var sampled=bar;
+        var version=geometry;
         try{
             // UI Automation can block on Explorer. One outstanding read per
             // tray at most, outside the STA used for tile input and drawing.
             var result=await Task.Run(()=>TaskbarIcons.Measure(tray,sampled));
-            if(disposed||style==null||!sampled.Equals(bar)||!style.Line||style.LineOpacity==0)return;
+            if(disposed||geometry!=version||style==null||!sampled.Equals(bar)||!style.Line||style.LineOpacity==0)return;
             if(!Native.GetWindowRect(tray,out var live)||!live.Equals(bar)||!TaskbarStrip.Exposed(tray,bar)){
                 Hide();return;
             }
             if(!result.HasValue){
-                if(++misses>=2){group=null;Hide();}
+                if(++misses==1)sampling.Wake(Platform.GetTickCount64());
+                else{group=null;Hide();}
                 return;
             }
+            if(!result.Equals(group))sampling.Wake(Platform.GetTickCount64());
             group=result;misses=0;Paint();
         }catch(Exception ex){
-            if(!disposed){if(misses++==0)Store.Log(ex);group=null;Hide();}
+            if(!disposed&&geometry==version&&++misses==1){Store.Log(ex);sampling.Wake(Platform.GetTickCount64());}
+            else if(!disposed&&geometry==version){group=null;Hide();}
         }finally{reading=false;}
     }
     void Paint(){

@@ -26,14 +26,7 @@ internal static class TaskbarSession {
                 if(Valid(h,out _))yield return h;
         }
     }
-    internal static bool OtherInstance(){
-        using var current=Process.GetCurrentProcess();
-        bool exists=false;
-        foreach(var process in Process.GetProcessesByName("TranslucentTB")){
-            using(process)try{if(process.SessionId==current.SessionId)exists=true;}catch(InvalidOperationException){}
-        }
-        return exists;
-    }
+    internal static bool OtherInstance()=>SessionApps.Now().Taskbar;
     internal static int State(string effect)=>effect switch{
         "opaque"=>1,"clear"=>2,"blur"=>3,"acrylic"=>4,_=>0
     };
@@ -76,7 +69,7 @@ internal static class TaskbarSession {
     }
 }
 
-internal sealed class TaskbarController:IDisposable {
+internal sealed partial class TaskbarController:IDisposable {
     TaskbarEngine? engine;
     TaskbarEngine.Frame[] last=Array.Empty<TaskbarEngine.Frame>();
     long retryAt;
@@ -91,10 +84,11 @@ internal sealed class TaskbarController:IDisposable {
     readonly Action changed;
     readonly DispatcherTimer debounce,refresh;
     bool dirty,disposed,other,previewQueued;
+    RetryDelay saveRetry;
     uint protectedShell;
     bool shellChanged;
     bool UseLayoutGuard=>Options.ProtectBlankClicks&&Options.PreventRedock&&!shellChanged;
-    long nextCheck,nextSample;
+    long nextSample;
     public TaskbarOptions Options {get;private set;}=new();
     public bool Failed {get;private set;}
     public string Status {get;private set;}="未启用，沿用 Windows 默认外观。";
@@ -108,6 +102,10 @@ internal sealed class TaskbarController:IDisposable {
         catch(Exception e){Store.Log(e);Status="设置文件无法读取，已保留系统外观。";Failed=true;}
     }
     void Report(string status,bool error=false){
+        if(saveRetry.Pending){
+            status="任务栏设置尚未保存，将自动重试。";
+            error=true;
+        }
         if(disposed||(Status==status&&Failed==error))return;
         Status=status;Failed=error;changed();
         if(!preview)try{
@@ -126,11 +124,11 @@ internal sealed class TaskbarController:IDisposable {
     internal void RefreshLater()=>reapply=true;
     internal void RefreshNow()=>Update(true);
     void Tick(){
-        if(disposed||!Options.Enabled||dirty||applying)return;
+        if(disposed||!Options.Enabled||debounce.IsEnabled)return;
         long now=Platform.GetTickCount64();
-        bool changedFocus=scenes.ForegroundChanged();
-        if(!changedFocus&&now<nextSample&&!bars.Values.Any(b=>b.Moved))return;
-        Update(false);
+        bool changedFocus=scenes.ForegroundChanged(out bool activated);
+        if(!changedFocus&&now<nextSample&&(!reapply||applying)&&!bars.Values.Any(b=>b.Moved))return;
+        Update(false,activated);
     }
     internal void Apply(){
         if(preview||disposed)return;
@@ -152,9 +150,15 @@ internal sealed class TaskbarController:IDisposable {
     }
     void Save(){
         if(!dirty)return;
-        Options.Normalize();
-        TaskbarOptions.Write(TaskbarOptions.FileName,System.Text.Json.JsonSerializer.Serialize(Options,Store.Json));
-        dirty=false;
+        try{
+            Options.Normalize();
+            TaskbarOptions.Write(TaskbarOptions.FileName,System.Text.Json.JsonSerializer.Serialize(Options,Store.Json));
+            dirty=false;saveRetry.Reset();
+        }catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){
+            if(!saveRetry.Pending)Store.Log(ex);
+            saveRetry.Fail(Platform.GetTickCount64());
+            Report("",true);
+        }
     }
     void Stop(){
         refresh.Stop();
@@ -176,14 +180,13 @@ internal sealed class TaskbarController:IDisposable {
             Save();refresh.Start();Update(true);
         }catch(Exception ex){Report(ex.Message,true);Store.Log(ex);}
     }
-    async void Update(bool force){
-        if(disposed||preview||!Options.Enabled||dirty)return;
-        if(applying){reapply|=force;return;}
+    async void Update(bool force,bool activated=false){
+        if(disposed||preview||!Options.Enabled||debounce.IsEnabled)return;
         try{
             long now=Platform.GetTickCount64();
             nextSample=now+620;
             force|=reapply;reapply=false;
-            if(force||now>=nextCheck){other=TaskbarSession.OtherInstance();nextCheck=now+2600;}
+            other=SessionApps.Cached().Taskbar;
             var windows=TaskbarSession.Bars().ToArray();
             if(!Options.PreventRedock||!Options.ProtectBlankClicks){protectedShell=0;shellChanged=false;}
             else if(windows.Length>0&&TaskbarSession.Valid(windows[0],out var pid)){
@@ -206,11 +209,15 @@ internal sealed class TaskbarController:IDisposable {
                 if(!bars.TryGetValue(h,out var strip))
                     strip=bars[h]=new TaskbarBand(h,lease,positionObserver??=new TaskbarLift.Observer());
                 var style=Options.Scenes[scenes.Read(Options,h)];
-                try{stripError|=!strip.Update(rect,style,!other,scenes.Coverage(h,rect),Options.ProtectBlankClicks,UseLayoutGuard);}
+                try{stripError|=!strip.Update(rect,style,!other,scenes.Coverage(h,rect),Options.ProtectBlankClicks,UseLayoutGuard,
+                    activated:activated||force);}
                 catch(Exception ex){strip.LayoutGuard.Stop();stripError=true;Store.Log(ex);}
                 if(!other)plans.Add(new(h,TaskbarSession.State(style.Effect),style.Tint,style.Blur,
                     style.Effect=="normal"&&!style.Line));
             }
+            // Slow XAML/COM calls must not suspend fullscreen avoidance,
+            // visibility checks or movement of the native taskbar.
+            if(applying){reapply|=force;return;}
             var frames=plans.All(f=>f.Mode==0&&f.Border)?Array.Empty<TaskbarEngine.Frame>():plans.ToArray();
             bool transition=!last.SequenceEqual(frames);
             if(force||transition){settles=frames.Length==0?0:3;errors=0;retryAt=0;}
@@ -258,7 +265,15 @@ internal sealed class TaskbarController:IDisposable {
         }
     }
     internal void Check(){
-        if(preview||disposed||!Options.Enabled||!refresh.IsEnabled)return;
+        if(preview||disposed||debounce.IsEnabled)return;
+        if(dirty&&saveRetry.Ready(Platform.GetTickCount64())){
+            Save();
+            if(!dirty){
+                if(!Options.Enabled)Report("未启用，沿用 Windows 默认外观。");
+                else nextSample=0;
+            }
+        }
+        if(!Options.Enabled||!refresh.IsEnabled)return;
         // Reapply once after a display/configuration transition. Stable taskbars
         // should not receive a continuous stream of native appearance requests.
         if(bars.Any(pair=>!Native.IsWindow(pair.Key)))Update(true);

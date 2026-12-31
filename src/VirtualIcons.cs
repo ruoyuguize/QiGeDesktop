@@ -42,6 +42,12 @@ internal sealed class VirtualIcons:IDisposable {
     bool enabled,disposed,attached,dirty,clean,hideArrows;
     int failures;
     uint sequence;
+    long publishedAt;
+    nint failedView;
+    RetryDelay reconnect,readRetry;
+    int snapshotGeneration;
+    bool reading;
+    DispatcherTimer? settle;
     MemoryMappedFile? payload;
     HashSet<string> grouped=new(StringComparer.OrdinalIgnoreCase);
     internal string Status{get;private set;}="正在检查系统桌面。";
@@ -51,20 +57,30 @@ internal sealed class VirtualIcons:IDisposable {
             .Where(p=>TileFiles.AtDesktop(p,roots)&&TileFiles.Exists(p)).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
     internal void Start(nint handle)=>ticket=handle;
-    internal void Retry(){failures=0;dirty=true;}
+    internal void Retry(){
+        failures=0;failedView=0;dirty=true;
+        reconnect.Reset();readRetry.Reset();
+        snapshotGeneration++;
+    }
     internal void Update(Profile profile,bool active,bool pure=false){
         if(disposed||ticket==0)return;
+        if(!active){
+            enabled=clean=hideArrows=false;
+            Retry();grouped.Clear();Release();Status="已还原原生图标。";
+            return;
+        }
         var next=Members(profile);
         // Keep the complete list for this session only. Previously detached
         // paths are no longer visible to IFolderView. A new item on the
         // desktop while clean is handled by Poll, including namespace icons.
-        if(pure&&clean)next.UnionWith(grouped);
+        if(pure)next.UnionWith(grouped);
+        if(clean!=pure){snapshotGeneration++;readRetry.Reset();}
         clean=pure;
         dirty|=!next.SetEquals(grouped);
         grouped=next;
-        hideArrows=active&&!clean&&profile.ArrowsOff;
-        enabled=active&&(clean||hideArrows||grouped.Count!=0);
-        if(!enabled)failures=0;
+        hideArrows=!clean&&profile.ArrowsOff;
+        enabled=clean||hideArrows||grouped.Count!=0;
+        if(!enabled){Retry();Release();Status="已还原原生图标。";return;}
         Poll();
     }
     internal void ShowDesktop(){
@@ -81,6 +97,7 @@ internal sealed class VirtualIcons:IDisposable {
         string text=grouped.Count==0?"":string.Join("\0",grouped)+"\0";
         if(text.Length>1048576)throw new InvalidDataException("分组列表过长。");
         var rev=++sequence;
+        if(rev==0)rev=++sequence;
         var label=FormattableString.Invariant($@"Local\QiGe.Virtual0517.{unchecked((uint)ticket)}.{rev}");
         var map=MemoryMappedFile.CreateNew(label,4L+text.Length*2L,MemoryMappedFileAccess.ReadWrite);
         try{
@@ -92,7 +109,7 @@ internal sealed class VirtualIcons:IDisposable {
             if(!SetProp(ticket,Key+"Revision",(nint)rev))throw new IOException("无法更新桌面分组。");
         }catch{map.Dispose();throw;}
         var previous=payload;
-        payload=map;dirty=false;
+        payload=map;dirty=false;publishedAt=Platform.GetTickCount64();
         previous?.Dispose();
     }
     static int Kind(nint hwnd){
@@ -101,6 +118,8 @@ internal sealed class VirtualIcons:IDisposable {
         try{return GetWindowRgn(hwnd,r);}finally{DeleteObject(r);}
     }
     void Release(){
+        settle?.Stop();
+        snapshotGeneration++;
         if(attached)QiGeStopDisplay(list,ticket,link);
         if(ticket!=0){
             RemoveProp(ticket,Key+"Revision");
@@ -108,27 +127,83 @@ internal sealed class VirtualIcons:IDisposable {
             RemoveProp(ticket,Key+"ShowDesktop");
         }
         payload?.Dispose();payload=null;
-        list=link=0;attached=false;dirty=true;
+        list=link=0;attached=false;dirty=true;publishedAt=0;
     }
-    internal void Poll(){
-        if(disposed||ticket==0)return;
+    void WaitForUpdate(){
+        settle??=Timer(65,()=>{settle!.Stop();Poll();});
+        if(!settle.IsEnabled)settle.Start();
+    }
+    internal static bool AcceptSnapshot(bool active,bool pure,int requested,int generation,nint source,nint current)=>
+        active&&pure&&requested==generation&&source!=0&&source==current;
+    async void ReadClean(nint source){
+        reading=true;
+        int request=snapshotGeneration;
         try{
-            var current=DesktopView.IconList();
-            if(!enabled||current!=list||!Native.IsWindowVisible(current)){
+            var paths=await Task.Run(()=>DesktopSnapshot.Stable(DesktopSnapshot.ReadPaths));
+            if(disposed||!AcceptSnapshot(enabled,clean,request,snapshotGeneration,source,DesktopView.IconList()))return;
+            foreach(var path in paths)dirty|=grouped.Add(path);
+            readRetry.Reset();
+            // Re-enter without another enumeration, even when Explorer has
+            // not processed the last view revision yet.
+            Poll(false);
+        }catch(Exception e){
+            if(!disposed&&enabled&&clean&&request==snapshotGeneration){
+                if(!readRetry.Pending)Store.Log(e);
+                readRetry.Fail(Platform.GetTickCount64());
+                Status="桌面图标列表暂时不可用，保留当前分组并自动重试。";
+            }
+        }finally{reading=false;}
+    }
+    internal static bool Awaiting(uint sent,nint ack)=>sent!=0&&unchecked((uint)ack)!=sent;
+    void Recover(nint view,string status){
+        Release();
+        failedView=view;failures++;
+        reconnect.Fail(Platform.GetTickCount64());
+        Status=failures>=3?"桌面视图暂时不可用，已请求还原。请在桌面概览重新同步。":status;
+    }
+    internal void Poll(bool inspectClean=true){
+        if(disposed||ticket==0||!enabled)return;
+        nint current=0;
+        try{
+            current=DesktopView.IconList();
+            if(current!=list||!Native.IsWindowVisible(current)){
                 if(attached)Release();
-                if(!enabled||current==0||!Native.IsWindowVisible(current)){
-                    Status=enabled?"等待 Windows 显示桌面图标。":"已还原原生图标。";return;
+                if(current==0||!Native.IsWindowVisible(current)){
+                    Status="等待 Windows 显示桌面图标。";return;
                 }
             }
-            if(clean){
+            if(failedView!=0&&current!=failedView)Retry();
+            long now=Platform.GetTickCount64();
+            if(failures>=3||!reconnect.Ready(now))return;
+            int alive=0;
+            if(attached){
+                alive=QiGeDisplayReady(list,ticket);
+                if(alive<0){
+                    Recover(current,"桌面视图已变更，正在等待重新连接。");return;
+                }
+                if(alive>0&&link!=0){UnhookWinEvent(link);link=0;}
+                // Explorer holds an immutable mapping while applying a revision.
+                // Keep it alive until acknowledged. Coalesce changes in grouped.
+                if(payload!=null&&Awaiting(sequence,GetProp(ticket,Key+"Applied"))){
+                    if(now-publishedAt>=5000){
+                        Recover(current,"桌面视图确认超时，正在等待重新连接。");return;
+                    }
+                    if(dirty)WaitForUpdate();
+                    Status="正在更新桌面分组。";return;
+                }
+            }
+            if(clean&&inspectClean){
                 // LVM_GETITEMCOUNT has no pointers and does not access files.
                 if(SendMessageTimeout(current,0x1004,0,0,2,80,out var visibleCount)!=0&&visibleCount>0){
-                    foreach(var path in DesktopSnapshot.ReadPaths())dirty|=grouped.Add(path);
+                    if(!reading&&readRetry.Ready(now)){
+                        Status="正在读取桌面图标。";
+                        ReadClean(current);
+                    }
+                    return;
                 }
                 if(grouped.Count==0){Status="纯净壁纸模式 · 当前桌面已清空显示。";return;}
             }
             if(!attached){
-                if(failures>=3){Status="桌面视图不支持虚拟收纳，已恢复图标。暂停后恢复整理可重试。";return;}
                 if(Kind(current)!=0){Status="桌面已有裁剪设置，保留原生图标。";return;}
                 _=module.Value;
                 list=current;
@@ -143,23 +218,15 @@ internal sealed class VirtualIcons:IDisposable {
             if(hideArrows){
                 if(GetProp(ticket,Key+"HideArrows")==0)SetProp(ticket,Key+"HideArrows",1);
             }else if(GetProp(ticket,Key+"HideArrows")!=0)RemoveProp(ticket,Key+"HideArrows");
-            if(dirty)Publish();
-            int alive=QiGeDisplayReady(list,ticket);
-            if(alive<0){
-                if(alive==-2)failures++;
-                Release();Status="桌面视图已变更，已请求还原图标。";return;
-            }
+            if(dirty){Publish();Status="正在更新桌面分组。";WaitForUpdate();return;}
             if(alive==0){Status="等待资源管理器确认可自动还原。";return;}
-            if(link!=0){UnhookWinEvent(link);link=0;}
-            if((long)GetProp(ticket,Key+"Applied")!=sequence){Status="正在更新桌面分组。";return;}
-            failures=0;
+            failures=0;failedView=0;reconnect.Reset();
             var count=(long)GetProp(ticket,Key+"Count");
             Status=clean?$"纯净壁纸模式 · 已暂时隐藏 {count} 个桌面项目。":
                 $"已虚拟收纳 {count} 项。入格项目不参与桌面排序和拖放。";
         }catch(Exception ex){
-            if(attached)Release();
-            if(Status!=ex.Message)Store.Log(ex);
-            Status=ex.Message;
+            if(failures==0)Store.Log(ex);
+            Recover(current,ex.Message);
         }
     }
 #if QIGE_INSTALLED

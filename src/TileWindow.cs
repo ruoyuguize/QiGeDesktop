@@ -140,9 +140,13 @@ internal sealed partial class TileWindow : Window {
         shell.SizeChanged+=(_,_)=>ClipCorners();
         MouseEnter+=(_,_)=>Schedule();MouseLeave+=(_,_)=>Schedule();
         SourceInitialized+=(_,_)=>{Hwnd=Native.Handle(this);Native.DesktopWindow(Hwnd);HwndSource.FromHwnd(Hwnd)?.AddHook(WndProc);UpdateBackdrop();};
-        Closing+=(_,_)=>{if(CaptureLayout())Manager.Changed();};
-        Closed+=(_,_)=>{closed=true;Manager.ForgetPane(this);pending.Stop();Hwnd=0;backdrop.Dispose();};
-        IsVisibleChanged+=(_,_)=>{UpdateBackdrop();if(!IsVisible){Manager.ForgetPane(this);pending.Stop();DragHint(false);}else Schedule();};
+        Closing+=(_,_)=>{if(!Manager.ScreenLayoutPending&&CaptureLayout())Manager.Changed();};
+        Closed+=(_,_)=>{closed=true;CancelFolder();Manager.ForgetPane(this);pending.Stop();Hwnd=0;backdrop.Dispose();};
+        IsVisibleChanged+=(_,_)=>{
+            UpdateBackdrop();
+            if(!IsVisible){SuspendFolderRead();Manager.ForgetPane(this);pending.Stop();DragHint(false);}
+            else Schedule();
+        };
         AllowDrop=!tile.Mapped;
         PreviewDragEnter+=DragOverTile;
         PreviewDragOver+=DragOverTile;
@@ -346,8 +350,9 @@ internal sealed partial class TileWindow : Window {
         CancelSlowRename();HideIconName();
         pending.Stop();
         var opening=Tile.Folded&&!folded;
+        if(folded)SuspendFolderRead();
         Tile.Folded=folded;Height=folded?Bar:Tile.Height;
-        if(!folded&&cardsDormant)Refresh();else SyncHeader();
+        if(!folded&&(cardsDormant||folderStale))Refresh();else SyncHeader();
         Place();
         // Only fade the contents. The desktop can immediately receive input
         // outside the final bounds, including immediately after folding.
@@ -398,6 +403,16 @@ internal sealed partial class TileWindow : Window {
     internal void Refresh(){
         if(closed)return;
         if(itemEdit!=null){refreshAfterEdit=true;return;}
+        if(Tile.Mapped&&!Manager.Preview){
+            if(Tile.Folded||Manager.Hidden||(!IsVisible&&IsLoaded)){
+                CancelFolder();folderStale=true;Sync();
+            }else BeginFolderRead();
+            return;
+        }
+        CancelFolder();folderStale=false;
+        RenderContents();
+    }
+    void RenderContents(string[]? mapped=null,string? err=null){
         CancelSlowRename();HideIconName();
         ClearInsertion();
         EndBand(true);
@@ -406,8 +421,7 @@ internal sealed partial class TileWindow : Window {
         pending.Stop();captions.Clear();Sync();items.Children.Clear();
         if(cardsDormant){if(IsVisible)Schedule();return;}
         if(deferredOffset>0){scroll.ScrollToVerticalOffset(deferredOffset);deferredOffset=0;}
-        string? err=null;
-        var files=Tile.Tabs==null?Manager.Paths(Tile,out err):TileFiles.VisiblePage(Tile);
+        var files=mapped??(Tile.Tabs==null?Manager.Paths(Tile,out err):TileFiles.VisiblePage(Tile));
         if(files.Length==0||err!=null){
             var hint=Caption(err??(Tile.Mapped?"这个目录暂时为空":"将桌面项目拖到这里收纳\n其他目录的文件只添加引用"),12.5);
             hint.TextAlignment=TextAlignment.Center;
@@ -415,7 +429,8 @@ internal sealed partial class TileWindow : Window {
             items.Children.Add(hint.Gap(22,12));
         }
         double size=Profile.FollowDesktopSize?Manager.DesktopIconPixels/VisualTreeHelper.GetDpi(this).DpiScaleX:Profile.IconSize;
-        foreach(var path in DisplayOrder(files).Take(500)){
+        var ordered=mapped??DisplayOrder(files,Tile.Sort,Tile.Mapped?Tile.MappedOrder:null);
+        foreach(var path in ordered.Take(500)){
             var card=Entry(path,Files.Title(path),size);
             card.Mark(keep.Contains(path));items.Children.Add(card);
         }
