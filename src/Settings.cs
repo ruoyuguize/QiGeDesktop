@@ -2,10 +2,10 @@ namespace QiGe;
 
 internal sealed partial class Settings : Window {
 #if QIGE_INSTALLED
-    const string VersionLabel="0.6.4";
+    const string VersionLabel="0.6.5";
     const string SettingsTitle="栖格桌面  /  设置中心";
 #elif QIGE_VIRTUAL
-    const string VersionLabel="0.6.4 测试版";
+    const string VersionLabel="0.6.5 测试版";
     const string SettingsTitle="栖格桌面 "+VersionLabel+"  /  设置中心";
 #else
     const string VersionLabel="0.5.15";
@@ -225,7 +225,16 @@ internal sealed partial class Settings : Window {
 #endif
         Add(Txt("桌面上的复制、粘贴、拖动和排序由 Windows 处理。格内选中后按 Ctrl+C 可复制，拖动可调整顺序。",12,Muted));
         ActionRow("应用快捷方式","选择已安装的应用，在桌面上创建快捷方式。",Btn("新建快捷方式…",()=>m.NewShortcut(this)));
+#if QIGE_VIRTUAL
+        ToggleRow("隐藏快捷方式小箭头","整理时隐藏桌面和格内的快捷方式箭头。其他文件夹保持原样。",C.ArrowsOff,on=>{
+            C.ArrowsOff=on;Apply();if(!m.Preview)m.UpdateVirtualView();
+        });
+        ToggleRow("Win + D 后恢复中文输入焦点","只在回到同一应用窗口且焦点为空时尝试恢复，不切换输入法。",C.RestoreChineseFocus,on=>{
+            C.RestoreChineseFocus=on;m.ResetInputFocus();m.Changed();
+        });
+#else
         ToggleRow("隐藏快捷方式小箭头","只影响格子内的图标。系统桌面和资源管理器保持原样。",C.ArrowsOff,on=>{C.ArrowsOff=on;Apply();});
+#endif
 #if QIGE_VIRTUAL
         ToggleRow("新项目自动分类","个人桌面新建的项目会按规则分组，原路径保持不变。公共桌面项请手动拖入。",C.SortNewDesktop,on=>{C.SortNewDesktop=on;C.AutoSort=on;m.Changed();});
 #else

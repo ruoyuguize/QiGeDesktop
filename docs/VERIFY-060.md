@@ -1,6 +1,13 @@
-# 栖格桌面 0.6.4 验证说明
+# 栖格桌面 0.6.5 验证说明
 
-本次应用隔离检查通过 597 项。真实壁纸请按[实测清单](WALLPAPER-061.md)单独验证。
+本次应用隔离检查通过 600 项。真实壁纸请按[实测清单](WALLPAPER-061.md)单独验证。
+
+## 0.6.5 桌面图标与中文输入
+
+1. 在格外保留一个长名称快捷方式。查看系统桌面列表的快捷方式叠加标记，在启用隐藏时应为零，退出后恢复系统值。其他文件夹保持原样。
+2. 让长名称图标处于有焦点但未选中的状态，再从应用按 Win + D。检查焦点项和选择数。独立版实测焦点项变为 -1，选择数保持零。对照组选中一项后按 Win + D，仍选中同一项。
+3. 在空白测试输入框用搜狗中文输入法输入拼音并提交。按 Win + D 两次返回同一输入框，再次输入。连续两轮，期间不点击输入框、不切换语言。测试中旧环境返回原窗口时子控件焦点为空，独立版两轮均恢复原焦点，收到候选通知并提交中文。此结果限于本机临时 WinForms 输入框。
+4. 回归时也要验证返回前主动切换窗口、选择其他控件、关闭恢复选项的情况。若控件已有焦点但输入法仍处于英文模式，应单独排查输入法状态。
 
 ## 0.6.4 任务栏白线
 
@@ -23,14 +30,14 @@
 
 ## 构建与回归测试
 
-在 Windows x64 的 PowerShell 7 中从仓库根目录运行。以下示例使用已安装的 0.5.19、0.6.0、0.6.1、0.6.2 或 0.6.3 作为原生组件来源。构建脚本会检查桌面显示组件的 SHA-256。测试版与交付版必须分别生成，安装包仅使用交付版。
+在 Windows x64 的 PowerShell 7 中从仓库根目录运行。以下示例使用已安装的 0.6.5 或同版便携包 作为原生组件来源。构建脚本会检查桌面显示组件的 SHA-256。测试版与交付版必须分别生成，安装包仅使用交付版。
 
 ~~~powershell
 $sdk = Split-Path -Parent (Get-Command dotnet.exe).Source
 $runtime = 'D:\QiGeDesktop'
 .\build-virtual.ps1 -Sdk $sdk -Runtime $runtime -Installed -UseReleaseComponent -Checks
-$out = Join-Path $PWD ('.build\virtual064\verify-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-$p = Start-Process '.build\virtual064\checks\栖格桌面.exe' -ArgumentList @('--verify', ('"' + $out + '"')) -PassThru -Wait -WindowStyle Hidden
+$out = Join-Path $PWD ('.build\virtual065\verify-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$p = Start-Process '.build\virtual065\checks\栖格桌面.exe' -ArgumentList @('--verify', ('"' + $out + '"')) -PassThru -Wait -WindowStyle Hidden
 Get-Content "$out\verification.txt" -Tail 5
 if ($p.ExitCode -ne 0) { throw '请检查 verification.txt' }
 .\build-virtual.ps1 -Sdk $sdk -Runtime $runtime -Installed -UseReleaseComponent
@@ -51,8 +58,8 @@ if ($p.ExitCode -ne 0) { throw '请检查 verification.txt' }
 使用 MinGW-w64 编译测试程序。它通过 Windows 桌面视图的 IContextMenu 读取传统右键菜单，按名称精确匹配栖格命令。仅指定 --list 时不执行命令。
 
 ~~~powershell
-g++.exe -std=c++17 -municode -m64 -O2 -static tests\desktop-menu-060.cpp -lshell32 -lole32 -luuid -loleaut32 -luser32 -o .build\virtual064\desktop-menu-060.exe
-.\.build\virtual064\desktop-menu-060.exe --list
+g++.exe -std=c++17 -municode -m64 -O2 -static tests\desktop-menu-060.cpp -lshell32 -lole32 -luuid -loleaut32 -luser32 -o .build\virtual065\desktop-menu-060.exe
+.\.build\virtual065\desktop-menu-060.exe --list
 ~~~
 
 先备份用户配置和重要文件。后续操作会切换真实桌面显示状态。可在桌面空白处右键选“显示更多选项”，也可给上述测试程序指定对应的参数。每步等界面稳定后再检查。

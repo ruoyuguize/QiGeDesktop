@@ -290,7 +290,7 @@ function Test-QiGeRestore([switch]$purge){
     }
     Write-Output "PASS 归还测试目录无额外残留 $mode"
 }
-$source=Join-Path $root $(if($VirtualInstalled){'.build\virtual-installed\栖格桌面'}else{'.build\compact\栖格桌面'})
+$source=Join-Path $root $(if($VirtualInstalled){'.build\virtual065\app'}else{'.build\compact\栖格桌面'})
 try{
     Invoke-QiGeSetup 1 -withInstance -withGuard
     $entry=Get-ItemProperty -LiteralPath $reg
@@ -322,7 +322,9 @@ try{
         $count++
     }
     if($VirtualInstalled){
-        Assert-QiGe ($count -eq 20 -and (Test-Path -LiteralPath "$dir\QiGeIconView17.dll" -PathType Leaf)) '虚拟收纳安装包包含经校验的桌面显示组件'
+        $legacyView=Join-Path $dir 'QiGeIconView17.dll'
+        Assert-QiGe ($count -eq 20 -and (Test-Path -LiteralPath "$dir\QiGeIconView65.dll" -PathType Leaf) -and
+                     !(Test-Path -LiteralPath $legacyView)) '全新安装使用经校验的 0.6.5 桌面组件，不含旧版组件'
     }
     Write-Output "PASS $count 个安装文件逐一校验"
     Assert-QiGe (!(Test-Path -LiteralPath $runKey)) '全新安装不添加自启项'
@@ -342,13 +344,25 @@ try{
     $locked=@()
     try{
         $components=@('QiGeTrayPosition.dll','ExplorerTAP.dll','QiGeAppearance.dll')
-        if($VirtualInstalled){$components+='QiGeIconView17.dll'}
+        if($VirtualInstalled){
+            # Simulate Explorer retaining the previous DLL during an upgrade.
+            # Only this run's private fixture is created and later removed.
+            [IO.File]::WriteAllText($legacyView,$token)
+            $components+='QiGeIconView17.dll','QiGeIconView65.dll'
+        }
         foreach($dll in $components){
             $locked+=[IO.File]::Open("$dir\$dll",[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
         }
         Invoke-QiGeSetup 0 -withInstance -previewInstance
+        if($VirtualInstalled){
+            Assert-QiGe ([IO.File]::ReadAllText($legacyView) -ceq $token -and
+                (Get-FileHash -LiteralPath "$dir\QiGeIconView65.dll").Hash -eq (Get-FileHash -LiteralPath "$source\QiGeIconView65.dll").Hash) '升级保留被占用的旧组件，继续使用新组件'
+        }
     }finally{
         foreach($handle in $locked){$handle.Dispose()}
+        if($VirtualInstalled -and [IO.File]::Exists($legacyView) -and [IO.File]::ReadAllText($legacyView) -ceq $token){
+            Remove-Item -LiteralPath $legacyView
+        }
     }
     Test-QiGeLegacyUpgrade -scenario 'other-arguments' -target $app -arguments '--settings' -unknownHelper
     Test-QiGeLegacyUpgrade -scenario 'other-target' -target $uninstall -arguments '--restore'

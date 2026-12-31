@@ -52,6 +52,7 @@ internal sealed class Profile {
     public bool Frosted {get;set;}
     public bool FrostedOf(Tile tile)=>tile.Frosted??Frosted;
     public bool ArrowsOff {get;set;}=true;
+    public bool RestoreChineseFocus {get;set;}=true;
     public bool AutoSort {get;set;}=true;
     public bool SnapTiles {get;set;}=true;
     public int OpenMs {get;set;}=60;

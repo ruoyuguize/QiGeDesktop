@@ -7,7 +7,7 @@ namespace QiGe;
 // Publish membership to the desktop view. Never cover or clip icon cells.
 // No substitute desktop, wallpaper window, global input handler or file move.
 internal sealed class VirtualIcons:IDisposable {
-    const string Library="QiGeIconView17.dll";
+    const string Library="QiGeIconView65.dll";
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
     static extern nint LoadLibraryEx(string file,nint reserved,uint flags);
     [DllImport(Library,ExactSpelling=true)] static extern nint QiGeListen(nint list,nint ticket);
@@ -39,7 +39,7 @@ internal sealed class VirtualIcons:IDisposable {
     });
     const string Key="QiGe.Virtual0517.";
     nint ticket,list,link;
-    bool enabled,disposed,attached,dirty,clean;
+    bool enabled,disposed,attached,dirty,clean,hideArrows;
     int failures;
     uint sequence;
     MemoryMappedFile? payload;
@@ -62,16 +62,23 @@ internal sealed class VirtualIcons:IDisposable {
         clean=pure;
         dirty|=!next.SetEquals(grouped);
         grouped=next;
-        enabled=active&&(clean||grouped.Count!=0);
+        hideArrows=active&&!clean&&profile.ArrowsOff;
+        enabled=active&&(clean||hideArrows||grouped.Count!=0);
         if(!enabled)failures=0;
         Poll();
+    }
+    internal void ShowDesktop(){
+        if(!attached||clean||!enabled||disposed||ticket==0)return;
+        // A short-lived hint only. The view thread checks native focus,
+        // selection, editing and mouse state before clearing a stale focus.
+        SetProp(ticket,Key+"ShowDesktop",unchecked((nint)(uint)(Platform.GetTickCount64()|1)));
     }
     // Each revision gets its own immutable section. It disappears after
     // the last handle closes, even if the process is terminated.
     void Publish(){
         if(grouped.Count>8192||grouped.Any(p=>p.Length==0||p.Length>32768||p.Contains('\0')))
             throw new InvalidDataException("分组列表超出支持范围。");
-        string text=string.Join("\0",grouped)+"\0";
+        string text=grouped.Count==0?"":string.Join("\0",grouped)+"\0";
         if(text.Length>1048576)throw new InvalidDataException("分组列表过长。");
         var rev=++sequence;
         var label=FormattableString.Invariant($@"Local\QiGe.Virtual0517.{unchecked((uint)ticket)}.{rev}");
@@ -95,7 +102,11 @@ internal sealed class VirtualIcons:IDisposable {
     }
     void Release(){
         if(attached)QiGeStopDisplay(list,ticket,link);
-        if(ticket!=0)RemoveProp(ticket,Key+"Revision");
+        if(ticket!=0){
+            RemoveProp(ticket,Key+"Revision");
+            RemoveProp(ticket,Key+"HideArrows");
+            RemoveProp(ticket,Key+"ShowDesktop");
+        }
         payload?.Dispose();payload=null;
         list=link=0;attached=false;dirty=true;
     }
@@ -129,6 +140,9 @@ internal sealed class VirtualIcons:IDisposable {
                 var first=grouped.FirstOrDefault(p=>!p.StartsWith("::")&&TileFiles.Exists(p));
                 SHChangeNotify(0x2000,0x2005,first??Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),0);
             }
+            if(hideArrows){
+                if(GetProp(ticket,Key+"HideArrows")==0)SetProp(ticket,Key+"HideArrows",1);
+            }else if(GetProp(ticket,Key+"HideArrows")!=0)RemoveProp(ticket,Key+"HideArrows");
             if(dirty)Publish();
             int alive=QiGeDisplayReady(list,ticket);
             if(alive<0){

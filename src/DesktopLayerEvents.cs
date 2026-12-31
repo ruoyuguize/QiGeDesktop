@@ -9,6 +9,10 @@ internal sealed partial class Manager {
     [DllImport("user32.dll")] static extern nint GetDesktopWindow();
 
     DesktopEvent? desktopEvent;
+    readonly DesktopInputFocus inputFocus=new();
+    internal void ResetInputFocus()=>inputFocus.Reset();
+    void ObserveInputFocus(bool shellEvent=false)=>inputFocus.Observe(host,
+        Config.RestoreChineseFocus&&!Paused&&!Hidden&&!quitting&&!Preview&&!DesktopBusy,shellEvent);
     nint foregroundHook,reorderHook;
     DispatcherOperation? layerRequest;
 
@@ -16,6 +20,7 @@ internal sealed partial class Manager {
     // Only observe the owning Explorer thread, out of process. No input hook.
     void WatchDesktop(nint next){
         if(host==next)return;
+        inputFocus.Reset();
         if(foregroundHook!=0)UnhookWinEvent(foregroundHook);
         if(reorderHook!=0)UnhookWinEvent(reorderHook);
         foregroundHook=reorderHook=0;
@@ -36,15 +41,20 @@ internal sealed partial class Manager {
             kind==Reorder&&window==root&&obj==-4); // OBJID_CLIENT of the top-level window list
 
     void OnDesktopEvent(nint hook,uint kind,nint window,int obj,int child,uint thread,uint time){
-        if(quitting||Hidden||Paused||layerRequest!=null||hook==0||
+        if(quitting||Hidden||Paused||hook==0||
            (hook!=foregroundHook&&hook!=reorderHook)||
            !DesktopChanged(kind,window,obj,child,host,GetDesktopWindow()))return;
+#if QIGE_VIRTUAL
+        if(kind==Foreground&&!DesktopBusy)virtualIcons.ShowDesktop();
+#endif
+        if(layerRequest!=null)return;
         // The callback runs on the subscribing UI thread. Coalesce notifications
         // and leave the WinEvent callback before changing any window positions.
         var dispatcher=Dispatcher.CurrentDispatcher;
         if(dispatcher.HasShutdownStarted)return;
         layerRequest=dispatcher.BeginInvoke(DispatcherPriority.Send,new Action(()=>{
             layerRequest=null;
+            ObserveInputFocus(true);
             if(!quitting&&!Paused&&!Hidden&&!DesktopBusy&&host==Native.DesktopHost())Layer();
         }));
     }

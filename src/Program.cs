@@ -498,6 +498,7 @@ internal sealed partial class Manager: IDisposable {
             if(host!=0)RefreshDesktopContents();
             if(host==0)foreach(var w in Windows)w.Hide();
         }
+        ObserveInputFocus();
         SyncWorkAreas();
         Layer();
     }

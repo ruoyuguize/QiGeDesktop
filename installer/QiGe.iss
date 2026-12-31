@@ -1,5 +1,5 @@
 #ifdef DisplayHash
-#define Payload "..\.build\virtual-installed\栖格桌面"
+#define Payload "..\.build\virtual065\app"
 #else
 #define Payload "..\.build\compact\栖格桌面"
 #endif
@@ -78,11 +78,11 @@ Source: "{#Payload}\ExplorerTAP.dll"; DestDir: "{app}"; Hash: "{#TapHash}"; Flag
 Source: "{#Payload}\QiGeAppearance.dll"; DestDir: "{app}"; Hash: "{#AppearanceHash}"; Flags: ignoreversion; Check: NeedsComponent('QiGeAppearance.dll', '{#AppearanceHash}')
 Source: "{#Payload}\QiGeTrayPosition.dll"; DestDir: "{app}"; Hash: "{#LayoutHash}"; Flags: ignoreversion; Check: NeedsComponent('QiGeTrayPosition.dll', '{#LayoutHash}')
 #ifdef DisplayHash
-Source: "{#Payload}\QiGeIconView17.dll"; DestDir: "{app}"; Hash: "{#DisplayHash}"; Flags: ignoreversion; Check: NeedsComponent('QiGeIconView17.dll', '{#DisplayHash}')
+Source: "{#Payload}\QiGeIconView65.dll"; DestDir: "{app}"; Hash: "{#DisplayHash}"; Flags: ignoreversion; Check: NeedsComponent('QiGeIconView65.dll', '{#DisplayHash}')
 #endif
 Source: "{#Payload}\{#ExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\{#ExeName}.config"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Payload}\*.dll"; Excludes: "ExplorerTAP.dll,QiGeAppearance.dll,QiGeTrayPosition.dll,QiGeIconView17.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Payload}\*.dll"; Excludes: "ExplorerTAP.dll,QiGeAppearance.dll,QiGeTrayPosition.dll,QiGeIconView*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\ThirdPartyNotices.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\TranslucentTB-LICENSE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Payload}\TranslucentTB-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -323,7 +323,7 @@ begin
   if Result = '' then Result := CheckComponent('QiGeAppearance.dll', '{#AppearanceHash}');
   if Result = '' then Result := CheckComponent('QiGeTrayPosition.dll', '{#LayoutHash}');
 #ifdef DisplayHash
-  if Result = '' then Result := CheckComponent('QiGeIconView17.dll', '{#DisplayHash}');
+  if Result = '' then Result := CheckComponent('QiGeIconView65.dll', '{#DisplayHash}');
 #endif
 end;
 

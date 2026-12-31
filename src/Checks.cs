@@ -709,7 +709,15 @@ internal static class Checks {
                 !Manager.DesktopChanged(0x8004,22,-4,1,11,22)&&!Manager.DesktopChanged(0x8004,22,-4,0,0,22)&&
                 !Manager.DesktopChanged(0x800B,22,-4,0,11,22),
                 "不响应普通应用激活、图标重排、子对象、桌面失效和位置通知");
-            Expect(Native.ArrangeDesktop(desktop,new List<nint>{real.Hwnd},out var zError)&&Native.GetWindow(desktop,3)==real.Hwnd,$"窗格直接位于桌面上方，错误 {zError}");
+            Expect(Native.SkipInputWindow(false,"IME")&&Native.SkipInputWindow(false,"MSCTFIME UI")&&
+                !Native.SkipInputWindow(true,"IME")&&!Native.SkipInputWindow(false,"WorkerW"),
+                "显示桌面跳过隐藏的输入法辅助窗口，保留可见候选框与桌面宿主");
+            Expect(DesktopInputFocus.Chinese(0x08040804)&&DesktopInputFocus.Chinese(0x04040404)&&
+                !DesktopInputFocus.Chinese(0x04090409)&&!DesktopInputFocus.Chinese(0),"仅在中文布局下记录焦点");
+            Expect(DesktopInputFocus.Lost(11,11,0,true,false)&&!DesktopInputFocus.Lost(11,22,0,true,false)&&
+                !DesktopInputFocus.Lost(11,11,33,true,false)&&!DesktopInputFocus.Lost(11,11,0,true,true)&&
+                !DesktopInputFocus.Lost(11,11,0,false,false),"只恢复原前台窗口的空焦点，跳过已聚焦、禁用和操作中的情况");
+            Expect(Native.ArrangeDesktop(desktop,new List<nint>{real.Hwnd},out var zError)&&Native.DesktopNeighbour(desktop,3)==real.Hwnd,$"窗格直接位于桌面上方，错误 {zError}");
             Expect(real.Staged&&real.IsVisible&&Native.IsWindowVisible(real.Hwnd)&&real.Opacity==0&&
                 !real.IsHitTestVisible&&!standalone.Folded,"接管前窗格已定位，暂不绘制、不接收输入");
             real.Reveal();await Task.Delay(140);

@@ -1,10 +1,18 @@
-# 栖格桌面 0.6.4 开发交接
+# 栖格桌面 0.6.5 开发交接
 
 > [游戏启动链接解析](../src/GameShortcut.cs)只接受明确的启动命令。[Steam 安装检查](../src/SteamInstall.cs)在每次扫描内共用库清单，确认回收前重读。使用 `--verify` 检查模拟库、失效链接及扫描界面。手动验收时用同一游戏安装、卸载和重装后的链接作对照，确认未安装时仍可选择用 Steam 打开。
 
 [项目首页](../README.md) · [使用说明](USAGE-060.md) · [验证与测速](VERIFY-060.md) · [Wallpaper Engine 实机验证](WALLPAPER-061.md)
 
-本版从 `build-virtual.ps1 -Installed` 生成。0.6.3 和 0.6.4 改动位于栖格进程内，继续使用 [v0.6.2](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.6.2) 的四个原生组件。
+本版从 `build-virtual.ps1 -Installed` 生成。三个任务栏原生组件沿用旧版。桌面组件更新为 `QiGeIconView65.dll`，避免升级时覆盖 Explorer 已加载的旧文件。
+
+## 桌面图标与中文输入
+
+[桌面显示组件](../native/virtual/icon-display.cpp) 在桌面视图线程内处理来自图标列表的显示通知。系统提供图标状态后，仅移除与系统快捷方式索引匹配的叠加标记。关闭开关、会话结束或视图销毁时撤销显示回调。不能修改共享图像列表，也不要设置系统 Shell Icons 注册表值。
+
+[桌面事件](../src/DesktopLayerEvents.cs) 只向已连接的桌面视图发送短时提示。组件确认桌面位于前台、列表持有输入焦点、没有选择、编辑、鼠标捕获或按键拖动后，再清除单项残留的焦点位。不要清空选择或回写坐标。
+
+[中文输入焦点恢复](../src/DesktopInputFocus.cs) 复用轮询和桌面事件，记录窗口与控件句柄、线程、进程、键盘布局和时间。返回原窗口后等待 170 毫秒，若仍无焦点且身份、布局和交互条件均满足，独立工作线程短暂关联原线程，恢复焦点后立即解除关联。应用切换、布局变化、已有焦点、菜单、拖动及禁用选项等情况下跳过。未采样到原控件、超过两分钟或应用内部的输入法状态异常时，无法保证恢复。程序不读取输入内容，不切换输入法。
 
 ## 语言栏与任务栏分隔线
 
@@ -45,10 +53,10 @@
 
 ### 1. 准备源码与运行文件
 
-进入当前 0.6.4 源码中含 `build-virtual.ps1` 的目录。下列各段在同一个 PowerShell 窗口中运行。0.6.2 便携版只用于提供原生组件。
+进入当前 0.6.5 源码中含 `build-virtual.ps1` 的目录。下列各段在同一个 PowerShell 窗口中运行。0.6.5 便携版只用于提供原生组件。
 
 ~~~powershell
-if (!(Test-Path -LiteralPath '.\src\DesktopLayerEvents.cs')) { throw '缺少 0.6.3 的桌面层级修复源码。' }
+if (!(Test-Path -LiteralPath '.\src\DesktopInputFocus.cs')) { throw '缺少 0.6.5 的输入焦点恢复源码。' }
 ~~~
 
 `-Sdk` 指向含 `dotnet.exe` 的目录。`-Runtime` 指向已解压、直接含四个原生 DLL 的应用目录。下面先校验发布包再定位该目录。已自行下载时也可在核对 SHA-256 后手动指定这两个变量。
@@ -57,9 +65,9 @@ if (!(Test-Path -LiteralPath '.\src\DesktopLayerEvents.cs')) { throw '缺少 0.6
 $ErrorActionPreference = 'Stop'
 $sdk = Split-Path -Parent (Get-Command dotnet.exe).Source
 & "$sdk\dotnet.exe" --list-sdks
-$base = 'https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.2'
-$name = 'QiGeDesktop-0.6.2-win-x64.zip'
-$cache = Join-Path $PWD ('.build\runtime-062-' + [guid]::NewGuid().ToString('N'))
+$base = 'https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.5'
+$name = 'QiGeDesktop-0.6.5-win-x64.zip'
+$cache = Join-Path $PWD ('.build\runtime-065-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($cache)
 $zip = Join-Path $cache $name
 $sums = Join-Path $cache 'SHA256SUMS.txt'
@@ -71,18 +79,18 @@ if ($entry.Count -ne 1 -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Ha
     throw '便携包与发布页校验文件不一致，请核对版本和下载内容。'
 }
 Expand-Archive -LiteralPath $zip -DestinationPath "$cache\payload"
-$dll = @(Get-ChildItem -LiteralPath "$cache\payload" -File -Recurse -Filter QiGeIconView17.dll)
-if ($dll.Count -ne 1) { throw '请确认已完整解压 0.6.2 x64 便携版。' }
+$dll = @(Get-ChildItem -LiteralPath "$cache\payload" -File -Recurse -Filter QiGeIconView65.dll)
+if ($dll.Count -ne 1) { throw '请确认已完整解压 0.6.5 x64 便携版。' }
 $runtime = $dll[0].DirectoryName
 ~~~
 
-保留该目录的许可及说明文件。`build-virtual.ps1` 会复制 `ExplorerTAP.dll`、`QiGeTrayPosition.dll`、`QiGeAppearance.dll` 和配套声明，`-UseReleaseComponent` 另行校验并复制 `QiGeIconView17.dll`。主程序与托管依赖由项目重新构建。
+保留该目录的许可及说明文件。`build-virtual.ps1` 会复制 `ExplorerTAP.dll`、`QiGeTrayPosition.dll`、`QiGeAppearance.dll` 和配套声明，`-UseReleaseComponent` 另行校验并复制 `QiGeIconView65.dll`。主程序与托管依赖由项目重新构建。
 
 ### 2. 先跑隔离检查
 
 ~~~powershell
 .\build-virtual.ps1 -Sdk $sdk -Runtime $runtime -Installed -UseReleaseComponent -Checks
-$checkExe = Join-Path $PWD '.build\virtual064\checks\栖格桌面.exe'
+$checkExe = Join-Path $PWD '.build\virtual065\checks\栖格桌面.exe'
 $out = Join-Path $PWD ('.build\verify-064-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $p = Start-Process -FilePath $checkExe -ArgumentList @('--verify', ('"' + $out + '"')) -WindowStyle Hidden -Wait -PassThru
 $log = Join-Path $out 'verification.txt'
@@ -101,12 +109,12 @@ if ($p.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -Pattern '^failures=
 .\build-virtual.ps1 -Sdk $sdk -Runtime $runtime -Installed -UseReleaseComponent
 .\installer\compile.ps1 -VirtualInstalled
 .\tests\installer.ps1 -VirtualInstalled
-$app = Join-Path $PWD '.build\virtual-installed\栖格桌面'
+$app = Join-Path $PWD '.build\virtual065\app'
 (Get-Item -LiteralPath "$app\栖格桌面.exe").VersionInfo.FileVersion
-Get-FileHash -LiteralPath '.\dist\栖格桌面-0.6.4-安装程序-x64.exe' -Algorithm SHA256
+Get-FileHash -LiteralPath '.\dist\栖格桌面-0.6.5-安装程序-x64.exe' -Algorithm SHA256
 ~~~
 
-主程序文件版本应为 `0.6.4.0`。便携版取 `$app` 中的全套文件。安装包和对应的 `.sha256` 位于 `dist`。安装测试使用单独的产品标识、模拟桌面和菜单注册项，会在当前账户下临时创建测试开始菜单入口。安装包重新编译后的摘要可能与发布包不同。
+主程序文件版本应为 `0.6.5.0`。便携版取 `$app` 中的全套文件。安装包和对应的 `.sha256` 位于 `dist`。安装测试使用单独的产品标识、模拟桌面和菜单注册项，会在当前账户下临时创建测试开始菜单入口。安装包重新编译后的摘要可能与发布包不同。
 
 ### 4. 修改原生代码时
 
@@ -125,7 +133,7 @@ $runtime = Join-Path $PWD '.build\compact\栖格桌面'
 | 运行方式 | 配置目录与影响 |
 | --- | --- |
 | 安装版、发布便携版、`-Installed` 正常启动 | 共用 `%USERPROFILE%\.QiGeDesktop`。只有安装程序会注册当前用户的桌面右键命令和开始菜单入口。 |
-| 省略 `-Installed` 的虚拟预览版 | 输出在 `dist\0.6.4-virtual\栖格桌面`。沿用 `%USERPROFILE%\.QiGeDesktop-Preview-060`，首次建档优先读取 `.QiGeDesktop-Preview-0517`，无旧预览布局时从正式配置导入或新建。 |
+| 省略 `-Installed` 的虚拟预览版 | 输出在 `dist\0.6.5-virtual\栖格桌面`。沿用 `%USERPROFILE%\.QiGeDesktop-Preview-060`，首次建档优先读取 `.QiGeDesktop-Preview-0517`，无旧预览布局时从正式配置导入或新建。 |
 | `-Checks` 并指定 `--verify` | 使用本次测试的独立目录。测试报告由 `verification.txt` 和截图组成。 |
 
 预览版与正式版共享真实文件和系统桌面，配置隔离只保护偏好。切换程序前先退出当前实例。开发机切换回旧版前先备份整个正式配置目录、桌面和旧收纳目录中的原件。旧版重写布局时可能丢弃新的标签页和外观字段。回退时退出栖格，使用对应版本的程序和升级前配置快照。
@@ -137,7 +145,7 @@ $runtime = Join-Path $PWD '.build\compact\栖格桌面'
 | 模块 | 调试入口 |
 | --- | --- |
 | 启动与右键 | [Program.cs](../src/Program.cs) 的 `Main` 先尝试通知已有实例，`Run` 处理首次启动和特殊命令。[DesktopModes.cs](../src/DesktopModes.cs) 把事件切回 UI 线程。安装程序在 `HKCU\Software\Classes\DesktopBackground\shell` 写入 `QiGe.Desktop` 与 `QiGe.Desktop.Wallpaper` 两条直接命令，分别传 `--toggle-organize`、`--clean`。开始菜单传 `--settings`。 |
-| 桌面与壁纸 | [VirtualIcons.cs](../src/VirtualIcons.cs) 将待收纳路径发布给 [QiGeIconView17](../native/virtual/icon-display.cpp)。原生组件在 Explorer 的桌面视图临时移除和归还项目，并监测客户端存活。文件保留原位置。纯净模式通过 [DesktopSnapshot.ReadPaths](../src/DesktopSnapshot.cs) 收集可见项，退出时撤销本次隐藏。格子保持独立小窗口，避免在格外铺设接收输入的窗口。 |
+| 桌面与壁纸 | [VirtualIcons.cs](../src/VirtualIcons.cs) 将待收纳路径发布给 [QiGeIconView65](../native/virtual/icon-display.cpp)。原生组件在 Explorer 的桌面视图临时移除和归还项目，并监测客户端存活。文件保留原位置。纯净模式通过 [DesktopSnapshot.ReadPaths](../src/DesktopSnapshot.cs) 收集可见项，退出时撤销本次隐藏。格子保持独立小窗口，避免在格外铺设接收输入的窗口。 |
 | 标签页与图标 | [TileTabs.cs](../src/TileTabs.cs) 通过 `Membership` 将页号与 `Tile.Paths` 按索引关联。拖放、去重、删除和排序须同步维护两者。视图只加载当前页，桌面过滤覆盖所有页。[TileTabsView.cs](../src/TileTabsView.cs) 提供页签交互，[IconViewport.cs](../src/IconViewport.cs) 管理可视范围。调整排序时也要核对图像和卡片顺序。 |
 | 屏幕与任务栏 | [ScreenLayouts.cs](../src/ScreenLayouts.cs) 等屏幕变化稳定约 1.5 秒后再应用布局，[WorkArea.cs](../src/WorkArea.cs) 处理任务栏和可用工作区。[TaskbarSession.cs](../src/TaskbarSession.cs) 管理原生外观和位置保护。任务栏依赖 `ExplorerTAP.dll`、`QiGeAppearance.dll` 和 `QiGeTrayPosition.dll`，无需单独启动 TranslucentTB。 |
 | 文件和卸载 | [VirtualDesktop.cs](../src/VirtualDesktop.cs) 处理虚拟拖放，[DesktopStorage.cs](../src/DesktopStorage.cs) 兼容历史原件。[UninstallCommand.cs](../src/UninstallCommand.cs) 与 [UninstallRestore.cs](../src/UninstallRestore.cs) 负责卸载前的检查和旧原件归还。普通退出不执行卸载搬移。 |
@@ -154,7 +162,7 @@ $runtime = Join-Path $PWD '.build\compact\栖格桌面'
 在已登录的交互会话中，可用刚构建的正式版读取同一账户的桌面状态。以下命令不启动整理。报告仅用于本机排障。
 
 ~~~powershell
-$probe = Join-Path $PWD '.build\virtual064\desktop-state.txt'
+$probe = Join-Path $PWD '.build\virtual065\desktop-state.txt'
 [void][IO.Directory]::CreateDirectory((Split-Path -Parent $probe))
 $p = Start-Process -FilePath "$app\栖格桌面.exe" -ArgumentList @('--probe-readonly', ('"' + $probe + '"')) -WindowStyle Hidden -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw '读取失败，请检查报告旁的 .error.txt 文件。' }

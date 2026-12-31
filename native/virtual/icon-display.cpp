@@ -1,5 +1,5 @@
-// QiGe 0.5.17. Only the desktop's own view thread can edit this view.
-// No subclassing of the desktop, input interception, file moves or deletes.
+// QiGe 0.6.5. Only the desktop's own view thread can edit this view.
+// The optional display callback handles icon data, never input or file operations.
 #define _WIN32_WINNT 0x0A00
 #define NTDDI_VERSION 0x0A000000
 #define _WIN32_IE 0x0900
@@ -79,6 +79,8 @@ constexpr auto revision=L"QiGe.Virtual0517.Revision";
 constexpr auto done=L"QiGe.Virtual0517.Applied";
 constexpr auto removed=L"QiGe.Virtual0517.Count";
 constexpr auto problem=L"QiGe.Virtual0517.Error";
+constexpr auto hideArrows=L"QiGe.Virtual0517.HideArrows";
+constexpr auto showDesktop=L"QiGe.Virtual0517.ShowDesktop";
 void number(HWND w,LPCWSTR name,DWORD n){
     if(n)SetPropW(w,name,reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(n)));
     else RemovePropW(w,name);
@@ -108,7 +110,7 @@ bool readPaths(HWND ticket,DWORD version,Paths& paths){
     MEMORY_BASIC_INFORMATION mem{};
     if(!VirtualQuery(data,&mem,sizeof mem))return false;
     const DWORD length=data[0];
-    if(!length||length>1048576||sizeof(DWORD)+length*sizeof(WCHAR)>mem.RegionSize)return false;
+    if(length>1048576||sizeof(DWORD)+length*sizeof(WCHAR)>mem.RegionSize)return false;
     std::wstring text(reinterpret_cast<const WCHAR*>(data+1),length);
     for(size_t i=0;i<text.size();){
         auto end=text.find(L'\0',i);
@@ -117,7 +119,7 @@ bool readPaths(HWND ticket,DWORD version,Paths& paths){
         i=end+1;
     }
     std::sort(paths.begin(),paths.end(),Less{});
-    return !paths.empty()&&stamp(ticket,revision)==version;
+    return stamp(ticket,revision)==version;
 }
 struct ShellFree {void operator()(void* p)const{CoTaskMemFree(p);}};
 using Id=std::unique_ptr<ITEMIDLIST,ShellFree>;
@@ -149,6 +151,56 @@ HWND watched=nullptr,client=nullptr;
 UINT_PTR timer=0;
 Session* session=nullptr;
 bool updating=false;
+// Desktop is an owner-data list. The Shell supplies the overlay when the
+// list requests its item data. Do not change the shared system image list.
+HWND displayView=nullptr;
+UINT linkMask=0;
+constexpr UINT_PTR displayId=0x51476565;
+LRESULT CALLBACK desktopDisplay(HWND view,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
+    if(msg==WM_NCDESTROY){
+        RemoveWindowSubclass(view,desktopDisplay,id);
+        if(view==displayView)displayView=nullptr;
+    }
+    auto header=msg==WM_NOTIFY?reinterpret_cast<NMHDR*>(lp):nullptr;
+    const bool icon=header&&view==displayView&&watched&&header->hwndFrom==watched&&
+        header->code==LVN_GETDISPINFOW;
+    auto result=DefSubclassProc(view,msg,wp,lp);
+    if(icon&&view==displayView&&linkMask){
+        auto& item=reinterpret_cast<NMLVDISPINFOW*>(lp)->item;
+        if((item.mask&LVIF_STATE)&&(item.state&LVIS_OVERLAYMASK)==linkMask)
+            item.state&=~LVIS_OVERLAYMASK;
+    }
+    return result;
+}
+void setDesktopArrows(bool hide){
+    if(hide==(displayView!=nullptr))return;
+    if(hide){
+        if(!desktopThread(watched))return;
+        auto parent=GetParent(watched);
+        const int link=SHGetIconOverlayIndexW(nullptr,IDO_SHGIOI_LINK);
+        if(link<=0||link>15||!SetWindowSubclass(parent,desktopDisplay,displayId,0))return;
+        linkMask=INDEXTOOVERLAYMASK(static_cast<UINT>(link));
+        displayView=parent;
+    }else{
+        auto parent=displayView;displayView=nullptr;linkMask=0;
+        if(parent)RemoveWindowSubclass(parent,desktopDisplay,displayId);
+    }
+    if(watched&&IsWindow(watched))InvalidateRect(watched,nullptr,FALSE);
+}
+void collapseStaleFocus(){
+    DWORD hint=stamp(client,showDesktop);
+    if(!hint)return;
+    RemovePropW(client,showDesktop);
+    if((GetTickCount()|1u)-hint>420||GetForegroundWindow()!=GetAncestor(watched,GA_ROOT)||
+        GetFocus()!=watched||GetCapture()||ListView_GetEditControl(watched)||
+        GetAsyncKeyState(VK_LBUTTON)<0||GetAsyncKeyState(VK_RBUTTON)<0||
+        ListView_GetSelectedCount(watched)!=0)return;
+    int index=ListView_GetNextItem(watched,-1,LVNI_FOCUSED);
+    if(index<0)return;
+    // Keep keyboard focus on Explorer. Clear only the unselected item's
+    // stale focus bit, never the selection, anchor, coordinates or edit box.
+    ListView_SetItemState(watched,index,0,LVIS_FOCUSED);
+}
 bool matches(const Paths& names,const std::wstring& name){
     return !name.empty()&&std::binary_search(names.begin(),names.end(),name,Less{});
 }
@@ -240,6 +292,7 @@ bool syncView(Session& s,DWORD version){
     return n==itemCount(watched);
 }
 void finish(){
+    setDesktopArrows(false);
     if(session&&!session->held.empty()&&desktopThread(watched)){
         Desktop d;
         bool restored=false;
@@ -265,6 +318,8 @@ void CALLBACK check(HWND,UINT,UINT_PTR key,DWORD){
         finish();return;
     }
     mark(client,pulse);
+    setDesktopArrows(stamp(client,hideArrows)!=0);
+    collapseStaleFocus();
     DWORD rev=stamp(client,revision);
     if(!rev)return;
     if(session&&session->version==rev&&session->count==itemCount(watched)&&

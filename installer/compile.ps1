@@ -3,7 +3,7 @@ param([switch]$InstallCheck,[switch]$VirtualInstalled)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $cache=Join-Path $root '.build'
-$app=Join-Path $cache $(if($VirtualInstalled){'virtual-installed\栖格桌面'}else{'compact\栖格桌面'})
+$app=Join-Path $cache $(if($VirtualInstalled){'virtual065\app'}else{'compact\栖格桌面'})
 $project=([xml](Get-Content -LiteralPath "$root\src\QiGe.csproj" -Raw)).Project
 $version=if($VirtualInstalled){$project.Choose.When.PropertyGroup.Version}else{$project.PropertyGroup.Version}
 $payload=@(
@@ -14,7 +14,7 @@ $payload=@(
     'System.Memory.dll','System.Numerics.Vectors.dll','System.Runtime.CompilerServices.Unsafe.dll',
     'System.Text.Encodings.Web.dll','System.Text.Json.dll','System.Threading.Tasks.Extensions.dll'
 )
-if($VirtualInstalled){$payload+='QiGeIconView17.dll'}
+if($VirtualInstalled){$payload+='QiGeIconView65.dll'}
 foreach($rel in $payload){
     if(!(Test-Path -LiteralPath (Join-Path $app $rel) -PathType Leaf)){
         throw "精简版发布目录缺少 $rel，请先构建 .NET Framework 4.8 版。"
@@ -36,7 +36,7 @@ if($tapHash -ne 'EE4051D9E1805DC9B940CAA77816423F9CBA31A9F9B5EA51DB840405D365D19
 }
 $assembly=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$app\栖格桌面.exe"))
 if($VirtualInstalled){
-    $displayHash=(Get-FileHash -LiteralPath "$app\QiGeIconView17.dll" -Algorithm SHA256).Hash
+    $displayHash=(Get-FileHash -LiteralPath "$app\QiGeIconView65.dll" -Algorithm SHA256).Hash
     # AssemblyMetadata strings are length-prefixed. A 64-character SHA-256 starts with byte 0x40.
     if(!$assembly.Contains("QiGeDisplayHash@$displayHash")){
         throw '虚拟收纳组件与栖格桌面内置的 SHA-256 不匹配，请重新构建。'

@@ -117,6 +117,18 @@ internal static class Native {
             if(IsWindowVisible(worker)&&FindWindowEx(worker,0,"SHELLDLL_DefView",null)!=0) return worker;
         return 0;
     }
+    // Explorer can put a hidden per-thread IME window immediately above
+    // Progman during Show Desktop. Never use it as a Z-order anchor, or try
+    // to displace it on every poll. Visible candidate windows stay in place.
+    internal static bool SkipInputWindow(bool visible,string name)=>
+        !visible&&name is "IME" or "MSCTFIME UI";
+    internal static nint DesktopNeighbour(nint hwnd,uint direction){
+        for(int i=0;i<128;i++){
+            hwnd=GetWindow(hwnd,direction);
+            if(hwnd==0||IsWindowVisible(hwnd)||!SkipInputWindow(false,ClassName(hwnd)))return hwnd;
+        }
+        return 0;
+    }
     // Only the tiles and their optional backdrops are in this band.
     // Progman stays below normal windows on this desktop. Use our own HWNDs
     // as insertion anchors instead of trusting the permissions/lifetime of
@@ -130,7 +142,7 @@ internal static class Native {
         bool InPlace(){
             nint below=host;
             for(int i=band.Count-1;i>=0;i--){
-                if(band[i]==0||GetWindow(below,previous)!=band[i])return false;
+                if(band[i]==0||DesktopNeighbour(below,previous)!=band[i])return false;
                 below=band[i];
             }
             return true;
@@ -141,16 +153,16 @@ internal static class Native {
         const int bottom=1; // HWND_BOTTOM
         // A new or returning icon can be inserted under an existing tile
         // without moving that tile. Stop at the first unrelated window.
-        nint prior=GetWindow(host,previous);
+        nint prior=DesktopNeighbour(host,previous);
         for(int i=0;i<band.Count&&prior!=0&&prior!=anchor&&band.Contains(prior);i++)
-            prior=GetWindow(prior,previous);
+            prior=DesktopNeighbour(prior,previous);
         bool anchored=prior==anchor;
         // Show Desktop can raise Progman above the tiles. Sending the first
         // tile to HWND_BOTTOM then puts it behind the desktop for a frame.
         if(!anchored&&GetWindow(host,next)==0&&host==GetShellWindow()){
-            var original=GetWindow(anchor,previous);
+            var original=DesktopNeighbour(anchor,previous);
             if(SetWindowPos(anchor,bottom,0,0,0,0,placeOnly)){
-                anchored=GetWindow(host,previous)==anchor;
+                anchored=DesktopNeighbour(host,previous)==anchor;
                 if(!anchored&&original!=0&&IsWindow(original))
                     SetWindowPos(anchor,original,0,0,0,0,placeOnly);
             }
@@ -158,14 +170,14 @@ internal static class Native {
         if(!anchored){
             // On a WorkerW desktop the bottom may be behind the wallpaper.
             // Re-read the neighbour after any race, never use NULL (HWND_TOP).
-            prior=GetWindow(host,previous);
-            for(int i=0;i<band.Count&&prior!=0&&band.Contains(prior);i++)prior=GetWindow(prior,previous);
+            prior=DesktopNeighbour(host,previous);
+            for(int i=0;i<band.Count&&prior!=0&&band.Contains(prior);i++)prior=DesktopNeighbour(prior,previous);
             if(prior==0||!IsWindow(prior)){error=1400;return false;}
             if(!SetWindowPos(anchor,prior,0,0,0,0,placeOnly)){error=Marshal.GetLastWin32Error();return false;}
         }
         for(int i=1;i<band.Count;i++){
             var hwnd=band[i];
-            if(GetWindow(anchor,next)!=hwnd&&!SetWindowPos(hwnd,anchor,0,0,0,0,placeOnly)){
+            if(DesktopNeighbour(anchor,next)!=hwnd&&!SetWindowPos(hwnd,anchor,0,0,0,0,placeOnly)){
                 error=Marshal.GetLastWin32Error();return false;
             }
             anchor=hwnd;

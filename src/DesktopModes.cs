@@ -41,8 +41,9 @@ internal sealed partial class Manager {
         if(!Paused&&!Hidden)Layer();
         Settings?.Reload();
     }
-    void UpdateVirtualView(){
+    internal void UpdateVirtualView(){
 #if QIGE_VIRTUAL
+        if(Hidden||Paused||quitting)ResetInputFocus();
         virtualIcons.Update(Config,!quitting&&(Clean||!Paused&&!Hidden),Clean&&!quitting);
 #endif
     }
