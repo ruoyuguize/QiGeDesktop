@@ -8,6 +8,7 @@ internal static class TaskbarChecks {
         expect(!options.Enabled&&options.Scenes[0] is {Effect:"clear",Tint:0,LineTop:true,LineBottom:true,
                 LineThickness:2,LineTopGap:2,LineBottomGap:5,LineOpacity:90,IconLift:4}&&!options.Scenes.Skip(1).Any(t=>t.Enabled),
             "内置美化默认关闭，首次开启全透明和两条白线，无动态切换");
+        TrayContrast.Checks(expect);
         TaskbarStyle Decode(string json)=>JsonSerializer.Deserialize<TaskbarStyle>(json,Store.Json)!;
         expect(Decode("""{"Line":true,"LineEdge":"bottom","LineOpacity":76}""") is {LineTop:true,LineBottom:true,LineOpacity:76}&&
             Decode("""{"Line":false,"LineEdge":"top"}""") is {LineTop:false,LineBottom:false}&&
@@ -50,12 +51,17 @@ internal static class TaskbarChecks {
         TaskbarOptions.Write(path,"""{"ProtectBlankClicks":true}""");
         expect(!options.PreventRedock&&!TaskbarOptions.Read(path).PreventRedock,
                "新配置和已启用普通校正的旧配置默认不在 Explorer 中阻止复位");
+        expect(TaskbarOptions.Read(path).TrayBackground=="auto","旧配置使用自动托盘底色");
+        TaskbarOptions.Write(path,"""{"TrayBackground":"unsupported"}""");
+        expect(TaskbarOptions.Read(path).TrayBackground=="auto","无法识别的托盘模式恢复为自动");
+        options.TrayBackground="off";
         options.PreventRedock=true;
         options.ProtectBlankClicks=false;
         TaskbarOptions.Write(path,JsonSerializer.Serialize(options,Store.Json));
         var saved=TaskbarOptions.Read(path);
         expect(!saved.ProtectBlankClicks,"关闭防止空白处跳动后重新读取仍为关闭");
         expect(saved.PreventRedock,"关闭普通校正并重新读取后保留阻止复位的偏好");
+        expect(saved.TrayBackground=="off","任务栏底色开关重启后保持");
         var names=saved.IgnoreList();
         expect(names.Count==5&&names.Contains("文档.exe")&&names.Contains("wallpaper64.exe")&&names.Contains("栖格桌面.exe"),
             "排除栖格与壁纸进程，过滤路径、空值和重复进程名");
@@ -126,6 +132,13 @@ internal static class TaskbarChecks {
         }
         var prefs=manager.Taskbar.Options;
         Click(Field<CheckBox>("启用任务栏美化"));
+        var contrast=Field<ComboBox>("托盘与时钟底色");
+        expect(contrast.SelectedIndex==0&&contrast.Items.Count==4,"托盘与时钟底色可选四种模式，默认自动");
+        for(int i=3;i>=0;i--){
+            contrast.SelectedIndex=i;
+            expect(prefs.TrayBackground==TrayContrast.Modes[i]&&prefs.Scenes[0].Transparency==100,
+                "切换托盘底色不改变任务栏透明度 "+TrayContrast.Modes[i]);
+        }
         var protect=Field<CheckBox>("防止空白处跳动");
         expect(protect.IsChecked==true&&protect.IsEnabled,"任务栏全局防跳动开关默认开启且可操作");
         var prevent=Field<CheckBox>("阻止任务栏复位");

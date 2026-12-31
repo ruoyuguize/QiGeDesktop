@@ -227,7 +227,31 @@ internal sealed partial class TileWindow : Window {
     static bool IsButton(DependencyObject? n){
         for(;n is Visual;n=VisualTreeHelper.GetParent(n))if(n is Button)return true;return false;
     }
+    bool focusingSelection;
+    internal void FocusSelection(FrameworkElement target){
+        if(target.IsKeyboardFocused&&IsActive)return;
+        if(IsActive){target.Focus();return;}
+        focusingSelection=true;
+        try{
+            Activate();
+            target.Focus();
+        }finally{
+            focusingSelection=false;
+            // Windows may change the stacking order even without sending
+            // WM_WINDOWPOSCHANGED. Repair the complete band before capture.
+            Manager.Layer();
+        }
+    }
     nint WndProc(nint h,int msg,nint wp,nint lp,ref bool handled) {
+        // Keyboard focus is needed for Delete/F2. Keep activation from lifting
+        // just the WPF surface above its separate composition backdrop.
+        if(msg==0x0046&&focusingSelection&&lp!=0){
+            // WINDOWPOS.flags follows two HWNDs and four signed coordinates.
+            int offset=2*IntPtr.Size+4*sizeof(int);
+            const int noZOrder=0x0004,noActivate=0x0010;
+            int flags=Marshal.ReadInt32(lp,offset);
+            if((flags&(noActivate|noZOrder))==0)Marshal.WriteInt32(lp,offset,flags|noZOrder);
+        }
         if(msg==0x001A||msg==0x007E)Manager.QueueWorkAreaCheck(); // Setting or display change
         if(msg==0x0047||msg==0x0005)UpdateBackdrop(); // WM_WINDOWPOSCHANGED / WM_SIZE
         if(msg==0x21&&!editing&&itemEdit==null){handled=true;return 3;} // MA_NOACTIVATE except during inline editing

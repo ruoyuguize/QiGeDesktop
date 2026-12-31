@@ -533,13 +533,14 @@ internal sealed partial class Manager: IDisposable {
     }
     readonly List<nint> band=new();
     bool layering;
-    bool Layer(){
-        if(host==0||Hidden||Paused||quitting||layering)return false;
+    internal bool Layer(){
+        // A captured card, inline editor or open menu can hold one tile in place.
+        // Reordering the remaining subset breaks the tile/backdrop pairs.
+        if(host==0||Hidden||Paused||quitting||layering||DesktopBusy)return false;
         layering=true;
         try{
             band.Clear();
             foreach(var w in Windows){
-                if(w.IsBusy)continue;
                 if(!w.IsVisible){w.Show();w.Place();}
                 if(Native.IsIconic(w.Hwnd))Native.ShowWindow(w.Hwnd,4);
                 band.Add(w.Hwnd);

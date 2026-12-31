@@ -1,12 +1,18 @@
-# 栖格桌面 0.6.7 开发交接
+# 栖格桌面 0.6.8 开发交接
 
 > [游戏启动链接解析](../src/GameShortcut.cs)只接受明确的启动命令。[Steam 安装检查](../src/SteamInstall.cs)在每次扫描内共用库清单，确认回收前重读。使用 `--verify` 检查模拟库、失效链接及扫描界面。手动验收时用同一游戏安装、卸载和重装后的链接作对照，确认未安装时仍可选择用 Steam 打开。
 
 [项目首页](../README.md) · [使用说明](USAGE-060.md) · [验证与测速](VERIFY-060.md) · [Wallpaper Engine 实机验证](WALLPAPER-061.md)
 
-本版从 `build-virtual.ps1 -Installed` 生成。沿用 0.6.5 的 `QiGeIconView65.dll` 和三个任务栏原生组件。[0.6.7 发布附件](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.6.7)中的主程序构建自 `dd2de0d`。此后到发布标签之间只修改验证脚本和文档，便于复用已实测的安装包。
+本版从 `build-virtual.ps1 -Installed` 生成，沿用 0.6.5 的 `QiGeIconView65.dll` 和三个任务栏原生组件。发布附件保留实机覆盖升级验证过的安装包。主程序的文件版本为 `0.6.8.0`，产品版本中的 `+cf597d6…` 是提交本轮改动前的 Git 基点。复现本版请取发布标签的源码。
 
-## 0.6.7 的运行边界
+## 单击与托盘底色
+
+- [TileWindow.FocusSelection](../src/TileWindow.cs) 在需要时激活格子，保留 Delete、F2 所需的键盘焦点。鼠标捕获前先核对整个窗口组，捕获、编辑或菜单操作期间暂停重排。核对相邻窗口时忽略本进程不可见的辅助窗口和隐藏的输入法窗口。[单击回归](../src/TileActivationChecks.cs) 用两个独立窗口作为边界，另行检查可见窗口的顺序。
+- [TrayContrast](../src/TrayContrast.cs) 读取 `TaskbarOptions.TrayBackground`，支持 `auto`、`light`、`dark`、`off`。未配置时读取 Windows 的 `SystemUsesLightTheme`。主屏使用通知区域边界，副屏通过 UI Automation 异步获取时钟位置。没有合适的边界就隐藏底色，不推测图标区宽度。
+- [TaskbarStrip](../src/TaskbarStrip.cs) 把半透明底色放在系统任务栏下方，分隔线仍在上方。底色不激活窗口，也不截获指针。全屏避让、系统高对比度和第三方美化冲突时停用。无需读取壁纸像素。
+
+## 格子刷新与模式切换
 
 - [IconRefresh](../src/IconRefresh.cs) 按完整路径区分卡片，保留首尾未变化的区域，重排时复用中间仍存在的项目。改名时重新绑定拖动和文件菜单，跨页清空旧控件。`WrapPanel.Children` 是唯一的显示顺序，空目录或溢出提示位于末尾。新卡片保留固定尺寸和自动化名称，先排版前 24 项。其余卡片进入实际视口、键盘跳转或编辑时再排版。
 - [IconViewport](../src/IconViewport.cs) 按布局槽定位可见行，额外预取上下各一行。离开视口释放位图。短暂收起保留已加载内容，持续收起 8 秒后释放位图，没有选中项时释放全部控件。图标大小、小箭头与 DPI 变化通过 `IconOptionsChanged` 更新。
@@ -64,10 +70,10 @@
 
 ### 1. 准备源码与运行文件
 
-检出 `v0.6.7` 或解压同版源码，进入含 `build-virtual.ps1` 的目录。下列各段在同一个 PowerShell 窗口中运行。便携包用于提供构建所需的原生组件和许可文件。
+检出 `v0.6.8` 或解压同版源码，进入含 `build-virtual.ps1` 的目录。下列各段在同一个 PowerShell 窗口中运行。便携包用于提供构建所需的原生组件和许可文件。
 
 ~~~powershell
-if (!(Test-Path -LiteralPath '.\src\IconRefreshChecks.cs')) { throw '缺少 0.6.7 的图标刷新检查源码。' }
+if (!(Test-Path -LiteralPath '.\src\TileActivationChecks.cs')) { throw '缺少 0.6.8 的图标单击检查源码。' }
 ~~~
 
 `-Sdk` 指向含 `dotnet.exe` 的目录。`-Runtime` 指向已解压、直接含四个原生 DLL 的应用目录。下面先校验发布包再定位该目录。已自行下载时也可在核对 SHA-256 后手动指定这两个变量。
@@ -76,9 +82,9 @@ if (!(Test-Path -LiteralPath '.\src\IconRefreshChecks.cs')) { throw '缺少 0.6.
 $ErrorActionPreference = 'Stop'
 $sdk = Split-Path -Parent (Get-Command dotnet.exe).Source
 & "$sdk\dotnet.exe" --list-sdks
-$base = 'https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.7'
-$name = 'QiGeDesktop-0.6.7-win-x64.zip'
-$cache = Join-Path $PWD ('.build\runtime-067-' + [guid]::NewGuid().ToString('N'))
+$base = 'https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.8'
+$name = 'QiGeDesktop-0.6.8-win-x64.zip'
+$cache = Join-Path $PWD ('.build\runtime-068-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($cache)
 $zip = Join-Path $cache $name
 $sums = Join-Path $cache 'SHA256SUMS.txt'
@@ -91,7 +97,7 @@ if ($entry.Count -ne 1 -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Ha
 }
 Expand-Archive -LiteralPath $zip -DestinationPath "$cache\payload"
 $dll = @(Get-ChildItem -LiteralPath "$cache\payload" -File -Recurse -Filter QiGeIconView65.dll)
-if ($dll.Count -ne 1) { throw '请确认已完整解压 0.6.7 x64 便携版。' }
+if ($dll.Count -ne 1) { throw '请确认已完整解压 0.6.8 x64 便携版。' }
 $runtime = $dll[0].DirectoryName
 ~~~
 
@@ -101,8 +107,8 @@ $runtime = $dll[0].DirectoryName
 
 ~~~powershell
 .\build-virtual.ps1 -Sdk $sdk -Runtime $runtime -Installed -UseReleaseComponent -Checks
-$checkExe = Join-Path $PWD '.build\virtual067\checks\栖格桌面.exe'
-$out = Join-Path $PWD ('.build\verify-067-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$checkExe = Join-Path $PWD '.build\virtual068\checks\栖格桌面.exe'
+$out = Join-Path $PWD ('.build\verify-068-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $p = Start-Process -FilePath $checkExe -ArgumentList @('--verify', ('"' + $out + '"')) -WindowStyle Hidden -Wait -PassThru
 $log = Join-Path $out 'verification.txt'
 Get-Content -LiteralPath $log -Tail 6
@@ -120,12 +126,12 @@ if ($p.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -Pattern '^failures=
 .\build-virtual.ps1 -Sdk $sdk -Runtime $runtime -Installed -UseReleaseComponent
 .\installer\compile.ps1 -VirtualInstalled
 .\tests\installer.ps1 -VirtualInstalled
-$app = Join-Path $PWD '.build\virtual067\app'
+$app = Join-Path $PWD '.build\virtual068\app'
 (Get-Item -LiteralPath "$app\栖格桌面.exe").VersionInfo.FileVersion
-Get-FileHash -LiteralPath '.\dist\栖格桌面-0.6.7-安装程序-x64.exe' -Algorithm SHA256
+Get-FileHash -LiteralPath '.\dist\栖格桌面-0.6.8-安装程序-x64.exe' -Algorithm SHA256
 ~~~
 
-主程序文件版本应为 `0.6.7.0`。便携版取 `$app` 中的全套文件。安装包和对应的 `.sha256` 位于 `dist`。安装测试使用单独的产品标识、模拟桌面和菜单注册项，会在当前账户下临时创建测试开始菜单入口。安装包重新编译后的摘要可能与发布包不同。
+主程序文件版本应为 `0.6.8.0`。便携版取 `$app` 中的全套文件。安装包和对应的 `.sha256` 位于 `dist`。安装测试使用单独的产品标识、模拟桌面和菜单注册项，会在当前账户下临时创建测试开始菜单入口。安装包重新编译后的摘要可能与发布包不同。
 
 ### 4. 修改原生代码时
 
@@ -144,7 +150,7 @@ $runtime = Join-Path $PWD '.build\compact\栖格桌面'
 | 运行方式 | 配置目录与影响 |
 | --- | --- |
 | 安装版、发布便携版、`-Installed` 正常启动 | 共用 `%USERPROFILE%\.QiGeDesktop`。只有安装程序会注册当前用户的桌面右键命令和开始菜单入口。 |
-| 省略 `-Installed` 的虚拟预览版 | 输出在 `dist\0.6.7-virtual\栖格桌面`。沿用 `%USERPROFILE%\.QiGeDesktop-Preview-060`，首次建档优先读取 `.QiGeDesktop-Preview-0517`，无旧预览布局时从正式配置导入或新建。 |
+| 省略 `-Installed` 的虚拟预览版 | 输出在 `dist\0.6.8-virtual\栖格桌面`。沿用 `%USERPROFILE%\.QiGeDesktop-Preview-060`，首次建档优先读取 `.QiGeDesktop-Preview-0517`，无旧预览布局时从正式配置导入或新建。 |
 | `-Checks` 并指定 `--verify` | 使用本次测试的独立目录。测试报告由 `verification.txt` 和截图组成。 |
 
 预览版与正式版共享真实文件和系统桌面，配置隔离只保护偏好。切换程序前先退出当前实例。开发机切换回旧版前先备份整个正式配置目录、桌面和旧收纳目录中的原件。旧版重写布局时可能丢弃新的标签页和外观字段。回退时退出栖格，使用对应版本的程序和升级前配置快照。
@@ -173,7 +179,7 @@ $runtime = Join-Path $PWD '.build\compact\栖格桌面'
 在已登录的交互会话中，可用刚构建的正式版读取同一账户的桌面状态。以下命令不启动整理。报告仅用于本机排障。
 
 ~~~powershell
-$probe = Join-Path $PWD '.build\virtual067\desktop-state.txt'
+$probe = Join-Path $PWD '.build\virtual068\desktop-state.txt'
 [void][IO.Directory]::CreateDirectory((Split-Path -Parent $probe))
 $p = Start-Process -FilePath "$app\栖格桌面.exe" -ArgumentList @('--probe-readonly', ('"' + $probe + '"')) -WindowStyle Hidden -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw '读取失败，请检查报告旁的 .error.txt 文件。' }

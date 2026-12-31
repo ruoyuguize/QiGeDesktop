@@ -93,7 +93,7 @@ internal sealed partial class TileWindow {
             for(var v=e.OriginalSource as DependencyObject;v is Visual&&v!=surface;v=VisualTreeHelper.GetParent(v))
                 if(v is IconCard or ScrollBar)return;
             if(Mouse.Captured!=null)return;
-            Activate();surface.Focus();
+            FocusSelection(surface);
             if(!surface.CaptureMouse())return;
             BeginBand(e.GetPosition(surface),Keyboard.Modifiers);
             e.Handled=true;

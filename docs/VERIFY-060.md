@@ -1,6 +1,14 @@
-# 栖格桌面 0.6.7 验证说明
+# 栖格桌面 0.6.8 验证说明
 
-0.6.7 已通过 689 项应用隔离检查和 77 项安装、升级及卸载检查。真实壁纸请按[实测清单](WALLPAPER-061.md)单独验证。
+0.6.8 通过 708 项应用隔离检查和 77 项安装、升级及卸载检查。前一版的性能数据单独保留在下方。
+
+## 0.6.8 单击与任务栏
+
+- **单击选择**　在两个带毛玻璃背景的 WPF 格子上模拟 16 次同格和跨格单击。在按下、捕获期间强制轮询、松开和界面空闲后核对层级。0.6.7 在第一次按下时出现背景分离。0.6.8 的 16 次选择、捕获释放和键盘焦点检查均通过，窗口通知中未观察到背景分离。该测试没有逐帧录屏。
+- **托盘选项**　验证旧配置和无效配置回退到自动、四种选项切换、关闭后保存再读取，以及切换时保留任务栏透明度。检查圆角、主副屏定位、失效边界和分隔线关闭时的行为。
+- **双屏实测**　Windows 11 浅色系统主题，缩放 125%。在主屏通知区和副屏时钟下方临时绘制纯黑小块。黑底采样为 RGB(0, 0, 0)，底色内部采样为 RGB(158, 158, 158)。两处中心点均命中系统任务栏。测试结束后撤掉色块，未改动系统主题和壁纸。
+- **覆盖升级**　从 0.6.7 原目录升级后，20 个交付文件与本地构建逐项一致，分组内快捷方式、顺序、布局、多屏配置、音频、任务栏偏好和自启设置保持原状。两个格子的背景均对齐。
+- **壁纸计数页**　在无界面的 Edge 中运行 [wallpaper.test.cjs](../tests/wallpaper.test.cjs)，通过 100 次单击、双击、拖动、孤立释放和清零检查。Wallpaper Engine 内的实际交互仍需按[实测清单](WALLPAPER-061.md)单独验证。
 
 ## 0.6.7 格子刷新与图标加载
 
@@ -81,14 +89,14 @@ foreach ($size in 30,500) {
 
 ## 构建与回归测试
 
-在 Windows x64 的 PowerShell 7 中从仓库根目录运行。以下示例使用已安装的 0.6.7 或同版便携包作为原生组件来源。构建脚本会检查桌面显示组件的 SHA-256。测试版与交付版必须分别生成，安装包仅使用交付版。
+在 Windows x64 的 PowerShell 7 中从仓库根目录运行。以下示例使用已安装的 0.6.8 或同版便携包作为原生组件来源。构建脚本会检查桌面显示组件的 SHA-256。测试版与交付版必须分别生成，安装包仅使用交付版。
 
 ~~~powershell
 $sdk = Split-Path -Parent (Get-Command dotnet.exe).Source
 $runtime = 'D:\QiGeDesktop'
 .\build-virtual.ps1 -Sdk $sdk -Runtime $runtime -Installed -UseReleaseComponent -Checks
-$out = Join-Path $PWD ('.build\virtual067\verify-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-$p = Start-Process '.build\virtual067\checks\栖格桌面.exe' -ArgumentList @('--verify', ('"' + $out + '"')) -PassThru -Wait -WindowStyle Hidden
+$out = Join-Path $PWD ('.build\virtual068\verify-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$p = Start-Process '.build\virtual068\checks\栖格桌面.exe' -ArgumentList @('--verify', ('"' + $out + '"')) -PassThru -Wait -WindowStyle Hidden
 Get-Content "$out\verification.txt" -Tail 5
 if ($p.ExitCode -ne 0) { throw '请检查 verification.txt' }
 .\build-virtual.ps1 -Sdk $sdk -Runtime $runtime -Installed -UseReleaseComponent
@@ -109,8 +117,8 @@ if ($p.ExitCode -ne 0) { throw '请检查 verification.txt' }
 使用 MinGW-w64 编译测试程序。它通过 Windows 桌面视图的 IContextMenu 读取传统右键菜单，按名称精确匹配栖格命令。仅指定 --list 时不执行命令。
 
 ~~~powershell
-g++.exe -std=c++17 -municode -m64 -O2 -static tests\desktop-menu-060.cpp -lshell32 -lole32 -luuid -loleaut32 -luser32 -o .build\virtual067\desktop-menu-060.exe
-.\.build\virtual067\desktop-menu-060.exe --list
+g++.exe -std=c++17 -municode -m64 -O2 -static tests\desktop-menu-060.cpp -lshell32 -lole32 -luuid -loleaut32 -luser32 -o .build\virtual068\desktop-menu-060.exe
+.\.build\virtual068\desktop-menu-060.exe --list
 ~~~
 
 先备份用户配置和重要文件。后续操作会切换真实桌面显示状态。可在桌面空白处右键选“显示更多选项”，也可给上述测试程序指定对应的参数。每步等界面稳定后再检查。

@@ -2,10 +2,10 @@ namespace QiGe;
 
 internal sealed partial class Settings : Window {
 #if QIGE_INSTALLED
-    const string VersionLabel="0.6.7";
+    const string VersionLabel="0.6.8";
     const string SettingsTitle="栖格桌面  /  设置中心";
 #elif QIGE_VIRTUAL
-    const string VersionLabel="0.6.7 测试版";
+    const string VersionLabel="0.6.8 测试版";
     const string SettingsTitle="栖格桌面 "+VersionLabel+"  /  设置中心";
 #else
     const string VersionLabel="0.5.15";

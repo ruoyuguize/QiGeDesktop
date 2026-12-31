@@ -52,7 +52,7 @@ internal sealed partial class Manager {
                 e.OriginalSource is TextBlock&&pane.SelectedPaths().Length==1;
             collapse=pane.PressIcon(item,keys);
             var owner=Window.GetWindow(item);
-            owner?.Activate();item.Focus();
+            pane.FocusSelection(item);
             if(!item.Marked)return;
             if(OpenOnClick(e.ClickCount,keys)){OpenItem(pane,path);return;}
             if(Native.GetCursorPos(out var p)&&item.CaptureMouse()){

@@ -20,6 +20,8 @@ internal sealed class TaskbarBand:IDisposable {
     readonly nint tray;
     readonly TaskbarLift lift;
     readonly TaskbarStrip upper=new(),lower=new();
+    readonly TrayContrast background=new();
+    internal bool? TrayLight {get;set;}
     Native.RectI bar;
     Native.RectI? group;
     TaskbarStyle? style;
@@ -79,7 +81,7 @@ internal sealed class TaskbarBand:IDisposable {
         if(disposed)return true;
         var dpi=Math.Max(1d,Native.GetDpiForWindow(tray)/96d);
         if(scale!=dpi||!rect.Equals(bar)&&(rect.L!=bar.L||rect.W!=bar.W||rect.H!=bar.H||rect.H>=rect.W)){
-            group=null;Hide();misses=0;geometry++;
+            group=null;Hide();background.Hide();misses=0;geometry++;
         }
         bar=rect;coverage=state;scale=dpi;
         // A menu can cover the tray's center while Explorer re-docks it.
@@ -88,11 +90,14 @@ internal sealed class TaskbarBand:IDisposable {
         raised=lift.Set(allow?TaskbarLift.Limit(bar,next.IconLift,scale):0,ref bar,protect,preventRedock);
         if(coverage==TaskbarCoverage.Fullscreen||!TaskbarStrip.Exposed(tray,bar)){
             if(style!=null)geometry++;
-            style=null;misses=0;Hide();
+            style=null;misses=0;Hide();background.Hide();
             return true;
         }
         bool resumed=style==null;
         style=next;
+        if(canLift&&TrayLight is bool light&&TrayContrast.Supports(next))
+            background.Update(tray,bar,dpi,light);
+        else background.Hide();
         if(!next.Line||next.LineOpacity==0){
             group=null;Hide();misses=0;return true;
         }
@@ -138,7 +143,7 @@ internal sealed class TaskbarBand:IDisposable {
         else lower.Hide();
     }
     public void Dispose(){
-        disposed=true;lift.Restore();upper.Dispose();lower.Dispose();
+        disposed=true;background.Dispose();lift.Restore();upper.Dispose();lower.Dispose();
     }
 
 #if QIGE_CHECKS

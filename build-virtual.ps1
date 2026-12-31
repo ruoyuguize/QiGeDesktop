@@ -10,11 +10,11 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
 $env:DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE='1'
 $env:DOTNET_NOLOGO='1'
 if(!$Runtime){$Runtime=Join-Path $PWD '.build\compact\栖格桌面'}
-$appFolder='.build\virtual067\app'
-if(!$Folder){$Folder=if($Installed -and !$Checks){$appFolder}elseif($Checks){'.build\virtual067\checks'}else{'dist\0.6.7-virtual\栖格桌面'}}
+$appFolder='.build\virtual068\app'
+if(!$Folder){$Folder=if($Installed -and !$Checks){$appFolder}elseif($Checks){'.build\virtual068\checks'}else{'dist\0.6.8-virtual\栖格桌面'}}
 $out=[IO.Path]::GetFullPath((Join-Path $PWD $Folder))
-if(!$out.StartsWith("$PWD\dist\0.6.7-virtual\",[StringComparison]::OrdinalIgnoreCase) -and
-   !$out.StartsWith("$PWD\.build\virtual067\",[StringComparison]::OrdinalIgnoreCase)){throw 'Unexpected output folder'}
+if(!$out.StartsWith("$PWD\dist\0.6.8-virtual\",[StringComparison]::OrdinalIgnoreCase) -and
+   !$out.StartsWith("$PWD\.build\virtual068\",[StringComparison]::OrdinalIgnoreCase)){throw 'Unexpected output folder'}
 if((!$Installed -or $Checks) -and "$out\".StartsWith("$PWD\$appFolder\",[StringComparison]::OrdinalIgnoreCase)){
     throw 'The installer payload directory is reserved for -Installed builds without -Checks'
 }
@@ -42,7 +42,7 @@ if($LASTEXITCODE){throw 'Desktop component failed'}
 $display=(Get-FileHash -LiteralPath "$out\QiGeIconView65.dll" -Algorithm SHA256).Hash
 & "$Sdk\dotnet.exe" publish src\QiGe.csproj --nologo -c Release -o $out -p:VirtualPreview=true "-p:VirtualInstalled=$($Installed.IsPresent)" -p:Compact=true "-p:QiGeChecks=$($Checks.IsPresent)" "-p:QiGeDisplayHash=$display" "-p:QiGeLayoutHash=$tray" -p:DebugType=None -p:DebugSymbols=false
 if($LASTEXITCODE){throw 'Virtual preview build failed'}
-if((Get-Item -LiteralPath "$out\栖格桌面.exe").VersionInfo.FileVersion.Trim() -ne '0.6.7.0'){throw 'Unexpected version'}
+if((Get-Item -LiteralPath "$out\栖格桌面.exe").VersionInfo.FileVersion.Trim() -ne '0.6.8.0'){throw 'Unexpected version'}
 if($Installed){Copy-Item -LiteralPath 'docs\USAGE-060.md' -Destination "$out\使用说明.txt" -Force}
 elseif(Test-Path -LiteralPath 'docs\USAGE-060.md'){Copy-Item -LiteralPath 'docs\USAGE-060.md' -Destination "$out\测试说明.md" -Force}
 Write-Output $out

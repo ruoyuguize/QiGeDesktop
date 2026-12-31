@@ -14,6 +14,11 @@ internal sealed partial class Settings {
         var state=Txt("",12,Accent,true);
         var retry=Btn("重试",()=>{if(controller.Failed)controller.Apply();else controller.RefreshNow();});
         var master=TaskbarSwitch("启用任务栏美化",options.Enabled,on=>{options.Enabled=on;controller.Apply();});
+        var trayBackground=Choice(new[]{"自动","浅色","深色","关闭"},
+            Array.IndexOf(TrayContrast.Modes,options.TrayBackground),i=>{
+                options.TrayBackground=TrayContrast.Modes[i];controller.Apply();
+            });
+        AutomationProperties.SetName(trayBackground,"托盘与时钟底色");
         var prevent=TaskbarSwitch("阻止任务栏复位",options.PreventRedock,on=>{
             options.PreventRedock=on;controller.Apply();
         });
@@ -41,6 +46,7 @@ internal sealed partial class Settings {
             Docked(Stack(Txt("启用任务栏美化",15,Ink,true),state.Gap(4)).Gap(right:12),Row(retry.Gap(right:14),master)),
             Txt("栖格内置 TranslucentTB 外观组件。退出时还原外观，Windows 保留位置和高度。",12,Muted).Gap(7),
             new Border{Height=1,Background=B("#D9E5EB")}.Gap(15,14),
+            Docked(Info("托盘与时钟底色","透明、模糊和亚克力模式下生效。自动模式跟随 Windows 明暗主题。"),trayBackground).Gap(bottom:14),
             Docked(Info("防止空白处跳动","点击空白处或关闭右键菜单时立即校正上移位置。关闭后仅定时校正。"),protect),
             Docked(Stack(Txt("阻止任务栏复位",14.5,Ink,true),preventHint).Gap(right:12),prevent).Gap(14))));
         var scenes=new[]{"桌面默认","有可见窗口","窗口最大化","开始菜单打开","搜索打开","任务视图打开","节能模式"};

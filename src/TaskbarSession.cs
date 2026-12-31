@@ -200,6 +200,7 @@ internal sealed partial class TaskbarController:IDisposable {
             }
             bool contrast=SystemParameters.HighContrast,stripError=false;
             var plans=new List<TaskbarEngine.Frame>();
+            bool? trayLight=contrast||other?null:TrayContrast.Resolve(Options.TrayBackground);
             if(!contrast)scenes.CaptureCoverage();
             foreach(var h in windows){
                 if(contrast||!Native.GetWindowRect(h,out var rect)){
@@ -208,6 +209,7 @@ internal sealed partial class TaskbarController:IDisposable {
                 }
                 if(!bars.TryGetValue(h,out var strip))
                     strip=bars[h]=new TaskbarBand(h,lease,positionObserver??=new TaskbarLift.Observer());
+                strip.TrayLight=trayLight;
                 var style=Options.Scenes[scenes.Read(Options,h)];
                 try{stripError|=!strip.Update(rect,style,!other,scenes.Coverage(h,rect),Options.ProtectBlankClicks,UseLayoutGuard,
                     activated:activated||force);}

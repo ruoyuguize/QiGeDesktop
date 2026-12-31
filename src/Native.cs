@@ -92,7 +92,7 @@ internal static class Native {
                                    inner.R<=r.R&&inner.B<=r.B&&IsDesktopTool(overlay))contained++;
                                 if(SendMessageTimeout(list,0x1004,0,0,2,300,out var count)!=0)items+=(int)count;
                             }
-                            var below=GetWindow(w,2);
+                            var below=DesktopNeighbour(w,2,pid);
                             if(profile.FrostedOf(tile)&&profile.OpacityOf(tile)>0&&glass.Contains(below)&&
                                 IsWindowVisible(below)&&GetWindowRect(below,out var backdrop)&&
                                 r.L==backdrop.L&&r.T==backdrop.T&&r.R==backdrop.R&&r.B==backdrop.B){
@@ -122,10 +122,15 @@ internal static class Native {
     // to displace it on every poll. Visible candidate windows stay in place.
     internal static bool SkipInputWindow(bool visible,string name)=>
         !visible&&name is "IME" or "MSCTFIME UI";
-    internal static nint DesktopNeighbour(nint hwnd,uint direction){
+    internal static nint DesktopNeighbour(nint hwnd,uint direction,uint tileProcess=0){
         for(int i=0;i<128;i++){
             hwnd=GetWindow(hwnd,direction);
-            if(hwnd==0||IsWindowVisible(hwnd)||!SkipInputWindow(false,ClassName(hwnd)))return hwnd;
+            if(hwnd==0||IsWindowVisible(hwnd))return hwnd;
+            // Activating a WPF tool window can insert its invisible owner
+            // or an input-method helper directly between the tile and glass.
+            GetWindowThreadProcessId(hwnd,out var owner);
+            if(owner!=0&&owner==(tileProcess!=0?tileProcess:(uint)Platform.GetCurrentProcessId()))continue;
+            if(!SkipInputWindow(false,ClassName(hwnd)))return hwnd;
         }
         return 0;
     }
@@ -157,8 +162,10 @@ internal static class Native {
         for(int i=0;i<band.Count&&prior!=0&&prior!=anchor&&band.Contains(prior);i++)
             prior=DesktopNeighbour(prior,previous);
         bool anchored=prior==anchor;
-        // Show Desktop can raise Progman above the tiles. Sending the first
-        // tile to HWND_BOTTOM then puts it behind the desktop for a frame.
+        // Prefer the existing neighbour. Moving an active tile to HWND_BOTTOM
+        // as a probe can momentarily place it behind the desktop.
+        if(!anchored&&prior!=0&&IsWindow(prior)&&SetWindowPos(anchor,prior,0,0,0,0,placeOnly))
+            anchored=true;
         if(!anchored&&GetWindow(host,next)==0&&host==GetShellWindow()){
             var original=DesktopNeighbour(anchor,previous);
             if(SetWindowPos(anchor,bottom,0,0,0,0,placeOnly)){

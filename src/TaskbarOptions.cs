@@ -70,6 +70,7 @@ internal sealed class TaskbarOptions {
         "start_opened_appearance","search_opened_appearance","task_view_opened_appearance","battery_saver_appearance"};
     public bool Enabled {get;set;}
     public bool ProtectBlankClicks {get;set;}=true;
+    public string TrayBackground {get;set;}="auto";
     // Processing moves inside Explorer requires explicit opt-in, including on upgrade.
     public bool PreventRedock {get;set;}
     public string Ignore {get;set;}="";
@@ -84,6 +85,7 @@ internal sealed class TaskbarOptions {
         value.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)&&value.IndexOfAny(Path.GetInvalidFileNameChars())<0;
     internal void Normalize(){
         var defaults=new TaskbarOptions();
+        if(!TrayContrast.Modes.Contains(TrayBackground))TrayBackground=defaults.TrayBackground;
         if(Scenes==null||Scenes.Length!=Keys.Length)Scenes=defaults.Scenes;
         for(int i=0;i<Keys.Length;i++){
             Scenes[i]??=defaults.Scenes[i];Scenes[i].Normalize();

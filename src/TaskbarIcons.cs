@@ -6,6 +6,7 @@ namespace QiGe;
 // survives a read: Explorer recreates the button tree on shell/display changes.
 internal static class TaskbarIcons {
     static readonly PropertyCondition Frame=new(Element.AutomationIdProperty,"TaskbarFrame");
+    static readonly PropertyCondition TrayIcons=new(Element.AutomationIdProperty,"SystemTrayIcon");
     static readonly OrCondition Buttons=new(
         new PropertyCondition(Element.ClassNameProperty,"Taskbar.TaskListButtonAutomationPeer"),
         new PropertyCondition(Element.AutomationIdProperty,"StartButton"),
@@ -14,7 +15,7 @@ internal static class TaskbarIcons {
         new PropertyCondition(Element.AutomationIdProperty,"TaskViewButton"),
         new PropertyCondition(Element.AutomationIdProperty,"TaskbarOverflowButton"));
 
-    internal static Native.RectI? Measure(nint tray,Native.RectI bar){
+    internal static Native.RectI? Measure(nint tray,Native.RectI bar,bool notificationArea=false){
         if(tray==0||bar.W<=0||bar.H<=0||!TaskbarSession.Valid(tray,out var owner))return null;
         // Windows 11 can detach a secondary taskbar's UIA descendants from
         // the tray and the composition bridge after a Start menu transition.
@@ -24,16 +25,16 @@ internal static class TaskbarIcons {
         var input=bridge==0?0:Native.FindWindowEx(bridge,0,"Windows.UI.Input.InputSite.WindowClass",null);
         if(input!=0&&Native.GetAncestor(input,2)==tray){
             Native.GetWindowThreadProcessId(input,out var pid);
-            if(pid==owner&&Read(input,bar) is {} direct)return direct;
+            if(pid==owner&&Read(input,bar,notificationArea) is {} direct)return direct;
         }
-        return Read(tray,bar);
+        return Read(tray,bar,notificationArea);
     }
-    static Native.RectI? Read(nint host,Native.RectI bar){
+    static Native.RectI? Read(nint host,Native.RectI bar,bool notificationArea){
         try{
             var root=Element.FromHandle(host);
-            var frame=root.FindFirst(TreeScope.Descendants,Frame);
+            var frame=notificationArea?null:root.FindFirst(TreeScope.Descendants,Frame);
             // Fetch only the two properties used below, in one provider call.
-            // Filtering before retrieval excludes widgets, tray icons and clock.
+            // Notification controls are a separate group from pinned app buttons.
             var request=new CacheRequest{AutomationElementMode=AutomationElementMode.None};
             request.Add(Element.BoundingRectangleProperty);
             request.Add(Element.IsOffscreenProperty);
@@ -41,7 +42,8 @@ internal static class TaskbarIcons {
             using(request.Activate()){
                 // Current Windows 11 exposes the buttons as immediate children.
                 // Avoid walking each tray icon's subtree on every refresh.
-                items=frame?.FindAll(TreeScope.Children,Buttons)??root.FindAll(TreeScope.Descendants,Buttons);
+                items=notificationArea?root.FindAll(TreeScope.Descendants,TrayIcons):
+                    frame?.FindAll(TreeScope.Children,Buttons)??root.FindAll(TreeScope.Descendants,Buttons);
                 if(frame!=null&&items.Count==0)items=frame.FindAll(TreeScope.Descendants,Buttons);
             }
 

@@ -77,7 +77,7 @@ internal sealed class TaskbarStrip:IDisposable {
         return b.H<=Math.Ceiling(4*scale)&&bar.T-b.B<=Math.Ceiling(8*scale)&&
             b.T-bar.B<=Math.Ceiling(12*scale)&&b.T>=screen.Top&&b.B<=screen.Bottom;
     }
-    static nint Create(Native.RectI b)=>CreateWindowEx(ExStyle,"STATIC","栖格任务栏分隔线",0x80000000,b.L,b.T,b.W,b.H,0,0,0,0);
+    static nint Create(Native.RectI b,string title="栖格任务栏分隔线")=>CreateWindowEx(ExStyle,"STATIC",title,0x80000000,b.L,b.T,b.W,b.H,0,0,0,0);
 #if QIGE_CHECKS
     [DllImport("user32.dll",EntryPoint="GetWindowLongPtrW")] static extern nint GetStyle(nint h,int index);
     internal static bool VerifyRendering(){
@@ -125,6 +125,21 @@ internal sealed class TaskbarStrip:IDisposable {
         }
         Hide();return false;
     }
+    // This surface belongs behind the real tray. Reusing the strip anchor
+    // above it would wash out the glyphs along with the wallpaper.
+    internal void ShowBackground(nint tray,Native.RectI bounds,bool light){
+        if(hwnd!=0&&!Native.IsWindow(hwnd))Dispose();
+        if(hwnd==0){
+            hwnd=Create(bounds,"栖格托盘底色");
+            if(hwnd==0)return;
+        }
+        if(!last.Equals(bounds)||lastPaint!=(light,-1)){
+            if(!Draw(bounds,true,0,light)){Dispose();return;}
+            last=bounds;lastPaint=(light,-1);
+        }
+        if(Native.IsWindowVisible(hwnd)&&Native.GetWindow(tray,2)==hwnd)return;
+        if(!Native.IsWindow(tray)||!Native.SetWindowPos(hwnd,tray,bounds.L,bounds.T,bounds.W,bounds.H,0x0250))Hide();
+    }
     int? positionError;
     static nint Previous(nint window)=>Native.GetWindow(window,3); // GW_HWNDPREV
     // Return this strip when the pair is already in place. Stop at the first
@@ -149,7 +164,7 @@ internal sealed class TaskbarStrip:IDisposable {
         int scaled(int shift)=>(int)((rgb>>shift)&255)*a/255;
         return (a<<24)|(scaled(16)<<16)|(scaled(8)<<8)|scaled(0);
     }
-    bool Draw(Native.RectI b,bool horizontal,int opacity){
+    bool Draw(Native.RectI b,bool horizontal,int opacity,bool? trayLight=null){
         if((long)b.W*b.H>4_194_304)return false;
         var target=GetDC(0);
         if(target==0)return false;
@@ -164,7 +179,8 @@ internal sealed class TaskbarStrip:IDisposable {
             if(old==0||old==-1)return false;
             int length=horizontal?b.W:b.H,depth=horizontal?b.H:b.W;
             var pixels=new int[b.W*b.H];
-            for(int i=0;i<length;i++){
+            if(trayLight is bool light)TrayContrast.Fill(pixels,b.W,b.H,light);
+            else for(int i=0;i<length;i++){
                 int line=Premultiply(0xffffff,Alpha(i/(length-1d),opacity));
                 for(int j=0;j<depth;j++){
                     pixels[horizontal?j*b.W+i:i*b.W+j]=line;

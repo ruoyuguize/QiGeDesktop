@@ -2,11 +2,11 @@
 
 **Windows 11 x64**　把常用文件和快捷方式放进可折叠的格子，按标签页切换。格子外仍是 Windows 原生桌面，可以框选、排序和操作交互式壁纸。
 
-**0.6.7** 加快了大格子的首次展开。单个文件变化时，只更新受影响的卡片。快速再次展开后，即使鼠标已经移到格外，格子也能按设置自动收起。[查看更新记录](CHANGELOG.md) · [性能与验证结果](docs/VERIFY-060.md)
+**0.6.8** 修复单击格内图标时格子偶尔闪烁的问题。黑色壁纸上看不清右下角图标时，可在「设置中心 → 任务栏美化 → 托盘与时钟底色」选择「浅色」。[查看更新记录](CHANGELOG.md) · [查看验证结果](docs/VERIFY-060.md)
 
-从 0.6.5 升级时，也会获得 0.6.6 的模式切换、映射目录重连、布局恢复和多屏任务栏改进。请先备份布局和重要文件，退出旧版后在原目录覆盖安装。
+升级前请先备份布局和重要文件，正常退出旧版，再在原目录覆盖安装。
 
-**[下载安装程序](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.7/QiGeDesktop-0.6.7-Setup-x64.exe)**　·　[便携版](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.7/QiGeDesktop-0.6.7-win-x64.zip)　·　[完整源码](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.7/QiGeDesktop-0.6.7-source.zip)　·　[发布页与校验值](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.6.7)
+**[下载安装程序](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.8/QiGeDesktop-0.6.8-Setup-x64.exe)**　·　[便携版](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.8/QiGeDesktop-0.6.8-win-x64.zip)　·　[完整源码](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.8/QiGeDesktop-0.6.8-source.zip)　·　[发布页与校验值](https://github.com/ruoyuguize/QiGeDesktop/releases/tag/v0.6.8)
 
 [使用说明](docs/USAGE-060.md)　·　[Wallpaper Engine 实测步骤](docs/WALLPAPER-061.md)　·　[开发与构建](docs/DEVELOPMENT-061.md)　·　[验证记录](docs/VERIFY-060.md)　·　[版本记录](CHANGELOG.md)
 
@@ -25,7 +25,7 @@
 
 ## 开始使用
 
-1. 安装版可选择安装目录和桌面快捷方式，安装后从开始菜单搜索「栖格桌面」。便携版请完整解压到独立目录，再运行 `栖格桌面.exe`。两者均使用系统的 .NET Framework 4.8 或更高版本。发布文件未签名，请对照 [SHA256SUMS.txt](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.7/SHA256SUMS.txt) 校验。
+1. 安装版可选择安装目录和桌面快捷方式，安装后从开始菜单搜索「栖格桌面」。便携版请完整解压到独立目录，再运行 `栖格桌面.exe`。两者均使用系统的 .NET Framework 4.8 或更高版本。发布文件未签名，请对照 [SHA256SUMS.txt](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.8/SHA256SUMS.txt) 校验。
 2. 正常退出其他桌面整理工具。检测到腾讯桌面整理时栖格会暂停，退出腾讯桌面整理后可在「桌面概览」中恢复整理。
 3. 拖动桌面图标到格子中试用。**新加入的项目保留原路径**，整理时暂时从 Windows 桌面视图移除。拖回桌面即可解除分组。格内改名和删除会影响原件。
 4. 右键格子标题或空白处进入设置中心或退出。按 `Ctrl + Alt + G` 临时隐藏或显示格子。开机自启可在「启动设置」中管理。
@@ -48,6 +48,7 @@
 
 在“设置中心 → 任务栏美化”打开总开关。“桌面默认”选择“透明”，透明度设为 100% 即可试用全透明。内置 [TranslucentTB 2026.4 的外观逻辑和官方组件](docs/TTB-052.md)，运行时不另行下载或启动 TranslucentTB.exe。
 
+- 「托盘与时钟底色」可选自动、浅色、深色或关闭。默认跟随 Windows 系统明暗主题。使用透明、模糊或亚克力效果时，可为主屏通知区和副屏时钟单独加底色，保留中间的透明效果。
 - 上下两条渐变白线独立开关。长度随可见按钮组伸缩，粗细、亮度和上下间距可调。调整间距时实时预览。
 - 底部任务栏可整排上移 0–16 px，包含原生按钮、时钟和通知区。最大化、全高贴靠和全屏时按显示器单独避让。系统支持时可更换停靠位置和高度，这两项 Windows 设置会保留到退出后。
 - “防止空白处跳动”默认启用普通位置校正。若反复右键任务栏空白处再点桌面取消仍有闪动，可打开实验选项 **“阻止任务栏复位”**，确认显示“已启用位置保护”。该功能默认关闭，在 Explorer 内处理贴底请求，可能影响其稳定性。遇到异常先关闭实验选项退回普通校正，详见[兼容性和回退](docs/USAGE.md#上移避让和位置保护)。
@@ -97,9 +98,9 @@
 
 格子使用独立小窗口，格外保留系统桌面。格子展开时，标题栏和内容区域接收鼠标操作。如果常用热点被挡住，可以挪开格子，或打开“鼠标移出后自动收起”。拖动壁纸经过已收起的标题栏时，格子不会自动展开。
 
-**0.6.7 的真实 Wallpaper Engine 交互待实机验证。** 请先用同一张壁纸的同一热点对比退出、正常整理、格子收起和纯净模式。需要定位丢失的鼠标事件时，可在 Wallpaper Engine 中导入计数页。浏览器测试和窗口命中采样各自只覆盖一部分行为。
+**0.6.8 的真实 Wallpaper Engine 交互待实机验证。** 请先用同一张壁纸的同一热点对比退出、正常整理、格子收起和纯净模式。需要定位丢失的鼠标事件时，可在 Wallpaper Engine 中导入计数页。浏览器测试和窗口命中采样各自只覆盖一部分行为。
 
-[下载壁纸计数页](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.7/QiGeDesktop-0.6.7-wallpaper-test.zip) · [实测步骤和记录表](docs/WALLPAPER-061.md)
+[下载壁纸计数页](https://github.com/ruoyuguize/QiGeDesktop/releases/download/v0.6.8/QiGeDesktop-0.6.8-wallpaper-test.zip) · [实测步骤和记录表](docs/WALLPAPER-061.md)
 
 ## 常用操作
 
@@ -136,6 +137,6 @@
 .\installer\compile.ps1 -VirtualInstalled
 ```
 
-第一步准备共用运行文件，第二步生成当前版本安装版和便携版共用的 `.build\virtual067\app`，最后一步生成安装程序。若只需修改 C# 代码，可复用 0.6.7 便携包里的原生组件，详见[开发与构建](docs/DEVELOPMENT-061.md)。
+第一步准备共用运行文件，第二步生成当前版本安装版和便携版共用的 `.build\virtual068\app`，最后一步生成安装程序。若只需修改 C# 代码，可复用 0.6.8 便携包里的原生组件，详见[开发与构建](docs/DEVELOPMENT-061.md)。
 
 [开发说明](docs/DEVELOPMENT-061.md) · [回归验证](docs/VERIFY-060.md) · [Wallpaper Engine 实机记录](docs/WALLPAPER-061.md) · [上游来源与许可](docs/TTB-052.md)

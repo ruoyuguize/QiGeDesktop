@@ -290,7 +290,7 @@ function Test-QiGeRestore([switch]$purge){
     }
     Write-Output "PASS 归还测试目录无额外残留 $mode"
 }
-$source=Join-Path $root $(if($VirtualInstalled){'.build\virtual067\app'}else{'.build\compact\栖格桌面'})
+$source=Join-Path $root $(if($VirtualInstalled){'.build\virtual068\app'}else{'.build\compact\栖格桌面'})
 try{
     Invoke-QiGeSetup 1 -withInstance -withGuard
     $entry=Get-ItemProperty -LiteralPath $reg
